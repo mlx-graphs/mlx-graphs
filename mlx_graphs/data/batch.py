@@ -5,6 +5,7 @@ import numpy as np
 
 from mlx_graphs.data.collate import collate
 from mlx_graphs.data.data import GraphData
+from mlx_graphs.data.hypergraph import HyperGraphData
 
 
 class _BatchAlias:
@@ -76,6 +77,17 @@ class GraphDataBatch(GraphData):
             ]
     """
 
+    def __new__(cls, graphs: Optional[list[GraphData]] = None, **kwargs):
+        # A batch of hypergraphs counts hyperedges like its graphs do.
+        if (
+            cls is GraphDataBatch
+            and isinstance(graphs, list)
+            and graphs
+            and isinstance(graphs[0], HyperGraphData)
+        ):
+            cls = HyperGraphDataBatch
+        return super().__new__(cls)
+
     def __init__(self, graphs: list[GraphData], **kwargs):
         batch_kwargs = collate(graphs)
         super().__init__(_num_graphs=len(graphs), **batch_kwargs, **kwargs)
@@ -108,6 +120,8 @@ class GraphDataBatch(GraphData):
         ``num_graphs + 1`` entries (int32)."""
         cumsum = getattr(self, "_cumsum_edge_index", None)
         if cumsum is not None:
+            if cumsum.ndim == 2:  # per-row offsets: the node ids are row 0
+                cumsum = cumsum[:, 0]
             return cumsum.astype(mx.int32)
         counts = np.bincount(np.asarray(self.batch_indices), minlength=self.num_graphs)
         ptr = np.zeros(self.num_graphs + 1, dtype=np.int32)
@@ -254,13 +268,33 @@ class GraphDataBatch(GraphData):
             # attribute (e.g. int32 `edge_index` stays int32)
             if cumsum is not None:
                 offset = cumsum[idx].astype(original_value.dtype)
+                if offset.ndim == 1:  # one offset per row
+                    offset = offset.reshape(-1, *([1] * (original_value.ndim - 1)))
                 original_value = original_value - offset
 
             if stacked:  # 0-dim in every graph
                 original_value = original_value.reshape(())
             single_graph_dict[attr] = original_value
 
-        return GraphData(**single_graph_dict)
+        graph = GraphData(**single_graph_dict)
+        # Back to the class of the batched graphs (e.g. HyperGraphData), whose
+        # attributes all come from the batch, so its __init__ is not called.
+        graph_class = self.__dict__.get("_graph_class", GraphData)
+        if graph_class is not GraphData:
+            graph.__class__ = graph_class
+        return graph
+
+
+class HyperGraphDataBatch(GraphDataBatch, HyperGraphData):
+    """A batch of :class:`~mlx_graphs.data.HyperGraphData`, created
+    automatically by :func:`batch` (or ``GraphDataBatch(graphs)``) when the
+    graphs are hypergraphs.
+
+    The node ids of ``edge_index`` (row 0) are offset by the number of nodes
+    of the previous graphs and the hyperedge ids (row 1) by their number of
+    hyperedges, so the batch is one large hypergraph: :attr:`num_edges`
+    counts its hyperedges. Unbatching gives back :class:`HyperGraphData`.
+    """
 
 
 def batch(graphs: list[GraphData]) -> GraphDataBatch:

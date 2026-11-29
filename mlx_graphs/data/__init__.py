@@ -1,5 +1,6 @@
 from .data import GraphData, HeteroGraphData  # noqa
-from .batch import GraphDataBatch, batch, unbatch  # noqa
+from .hypergraph import HyperGraphData  # noqa
+from .batch import GraphDataBatch, HyperGraphDataBatch, batch, unbatch  # noqa
 from .collate import collate  # noqa
 from .temporal import TemporalData  # noqa
 from .feature_store import (  # noqa
