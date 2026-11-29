@@ -50,3 +50,4 @@ from .spline_conv import SplineConv  # noqa
 from .gmm_conv import GMMConv  # noqa
 from .feast_conv import FeaStConv  # noqa
 from .x_conv import XConv  # noqa
+from .hypergraph_conv import HypergraphConv  # noqa
