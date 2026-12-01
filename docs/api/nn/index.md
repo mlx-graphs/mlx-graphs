@@ -90,6 +90,17 @@ DenseGINConv
 DenseGraphConv
 <!-- /api -->
 
+## Hypergraph layers
+
+Layers on hypergraphs, where one hyperedge connects any number of nodes. The
+hypergraph is given as `hyperedge_index` of shape `[2, num_memberships]`
+(row 0: node ids, row 1: hyperedge ids, as in PyG), called as
+`conv(hyperedge_index, node_features)`.
+
+<!-- api mlx_graphs.nn -->
+HypergraphConv
+<!-- /api -->
+
 ## Models
 
 Ready-to-use multi-layer models, with optional normalization, dropout and
