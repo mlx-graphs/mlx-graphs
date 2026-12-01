@@ -2,6 +2,7 @@
 
 <!-- api mlx_graphs.data.batch -->
 GraphDataBatch
+HyperGraphDataBatch
 batch
 unbatch
 <!-- /api -->
