@@ -37,6 +37,12 @@
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/data/HeteroGraphData/</loc>
       </url>
       <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/data/HyperGraphData/</loc>
+      </url>
+      <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/data/HyperGraphDataBatch/</loc>
+      </url>
+      <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/data/InMemoryFeatureStore/</loc>
       </url>
       <url>
@@ -263,6 +269,9 @@
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/explain/ModelConfig/</loc>
+      </url>
+      <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/explain/PGExplainer/</loc>
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/explain/Saliency/</loc>
@@ -623,6 +632,9 @@
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/HeteroLayerNormalization/</loc>
+      </url>
+      <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/HypergraphConv/</loc>
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/IdentityMessage/</loc>
@@ -1493,6 +1505,9 @@
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/tutorials/notebooks/node2vec/</loc>
+      </url>
+      <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/tutorials/notebooks/pg_explainer/</loc>
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/tutorials/notebooks/qm9_tutorial/</loc>
