@@ -1,0 +1,138 @@
+{
+  "system": {
+    "platform": "macOS-26.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "mlx": "0.32.4",
+    "mlx_device": "Device(gpu, 0)",
+    "igraph": "1.0.0"
+  },
+  "args": {
+    "graphs": [
+      "karate",
+      "sbm-10k",
+      "sbm-100k",
+      "cora"
+    ],
+    "edge_file": [],
+    "methods": [
+      "mlx-louvain",
+      "igraph-louvain",
+      "igraph-leiden"
+    ],
+    "device": null,
+    "repeats": 3,
+    "warmup": 1,
+    "seed": 0,
+    "out": "louvain_gpu_v2.json"
+  },
+  "results": [
+    {
+      "graph": "karate",
+      "nodes": 34,
+      "edges": 78,
+      "method": "mlx-louvain",
+      "time_s": 0.013826790993334725,
+      "modularity": 0.4197896120973044,
+      "communities": 4
+    },
+    {
+      "graph": "karate",
+      "nodes": 34,
+      "edges": 78,
+      "method": "igraph-louvain",
+      "time_s": 8.829199941828847e-05,
+      "modularity": 0.41559829059829057,
+      "communities": 4
+    },
+    {
+      "graph": "karate",
+      "nodes": 34,
+      "edges": 78,
+      "method": "igraph-leiden",
+      "time_s": 0.00011429202277213335,
+      "modularity": 0.4197896120973044,
+      "communities": 4
+    },
+    {
+      "graph": "sbm-10k",
+      "nodes": 10000,
+      "edges": 121242,
+      "method": "mlx-louvain",
+      "time_s": 0.2736281249963213,
+      "modularity": 0.757428905505876,
+      "communities": 20
+    },
+    {
+      "graph": "sbm-10k",
+      "nodes": 10000,
+      "edges": 121242,
+      "method": "igraph-louvain",
+      "time_s": 0.106711208994966,
+      "modularity": 0.757428905505876,
+      "communities": 20
+    },
+    {
+      "graph": "sbm-10k",
+      "nodes": 10000,
+      "edges": 121242,
+      "method": "igraph-leiden",
+      "time_s": 0.06243812499451451,
+      "modularity": 0.757428905505876,
+      "communities": 20
+    },
+    {
+      "graph": "sbm-100k",
+      "nodes": 100000,
+      "edges": 1235710,
+      "method": "mlx-louvain",
+      "time_s": 4.936222958000144,
+      "modularity": 0.790702447586791,
+      "communities": 100
+    },
+    {
+      "graph": "sbm-100k",
+      "nodes": 100000,
+      "edges": 1235710,
+      "method": "igraph-louvain",
+      "time_s": 2.2331246669928078,
+      "modularity": 0.790702447586791,
+      "communities": 100
+    },
+    {
+      "graph": "sbm-100k",
+      "nodes": 100000,
+      "edges": 1235710,
+      "method": "igraph-leiden",
+      "time_s": 1.7450973340019118,
+      "modularity": 0.790702447586791,
+      "communities": 100
+    },
+    {
+      "graph": "cora",
+      "nodes": 2708,
+      "edges": 5278,
+      "method": "mlx-louvain",
+      "time_s": 0.1119139580114279,
+      "modularity": 0.8126907669821626,
+      "communities": 103
+    },
+    {
+      "graph": "cora",
+      "nodes": 2708,
+      "edges": 5278,
+      "method": "igraph-louvain",
+      "time_s": 0.021244458999717608,
+      "modularity": 0.8104719397626821,
+      "communities": 102
+    },
+    {
+      "graph": "cora",
+      "nodes": 2708,
+      "edges": 5278,
+      "method": "igraph-leiden",
+      "time_s": 0.0795126250013709,
+      "modularity": 0.8243794154519847,
+      "communities": 108
+    }
+  ]
+}
