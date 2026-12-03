@@ -28,7 +28,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 LAYER_GRAPHS = [(10_000, 100_000), (50_000, 500_000), (200_000, 2_000_000)]
-LAYERS = ["gcn", "sage", "gin", "gat", "gatv2", "transformer"]
+LAYERS = ["gcn", "sage", "gin", "gat", "gatv2", "transformer", "hypergraph"]
 
 NODE_DATASETS = [
     "cora",
@@ -44,6 +44,16 @@ NODE_MODELS = ["gcn", "sage", "gat"]
 
 GRAPH_DATASETS = ["MUTAG", "PROTEINS", "NCI1", "DD"]
 GRAPH_MODELS = ["gcn", "gin", "sage"]
+
+# HypergraphConv on the HyperGCN hypergraphs (see workloads.run_hypergraph)
+HYPERGRAPH_DATASETS = [
+    "cocitation-cora",
+    "cocitation-citeseer",
+    "cocitation-pubmed",
+    "coauthorship-cora",
+    "coauthorship-dblp",
+]
+TASKS = ["layer", "node", "graph", "hypergraph"]
 
 
 def configurations(tasks, quick, seeds=(0,), layers=LAYERS, frameworks=None):
@@ -91,6 +101,24 @@ def configurations(tasks, quick, seeds=(0,), layers=LAYERS, frameworks=None):
                 "--warmup", "1" if quick else "3",
                 "--seed", str(seed),
             ]  # fmt: skip
+    if "hypergraph" in tasks:
+        datasets = HYPERGRAPH_DATASETS[:1] if quick else HYPERGRAPH_DATASETS
+        for seed, ds, fw in itertools.product(seeds, datasets, frameworks):
+            yield [
+                "hypergraph",
+                "--framework", fw,
+                "--dataset", ds,
+                "--model", "hypergraph",
+                "--epochs", "20" if quick else "200",
+                "--seed", str(seed),
+            ]  # fmt: skip
+
+
+def needs_hypergraphs(argv) -> bool:
+    return argv[0] == "hypergraph" or (argv[0] == "layer" and "hypergraph" in argv)
+
+
+UNSUPPORTED = "unsupported (not in this version of mlx-graphs)"
 
 
 def config_key(argv) -> str:
@@ -100,8 +128,7 @@ def config_key(argv) -> str:
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--tasks", nargs="+", default=["layer", "node", "graph"],
-        choices=["layer", "node", "graph"],
+        "--tasks", nargs="+", default=TASKS, choices=TASKS,
     )  # fmt: skip
     parser.add_argument(
         "--layers", nargs="+", default=LAYERS, choices=LAYERS,
@@ -119,7 +146,7 @@ def main():
         type=int,
         nargs="+",
         default=[0, 1, 2],
-        help="seeds of the node and graph classification runs",
+        help="seeds of the node, graph and hypergraph classification runs",
     )
     parser.add_argument(
         "--label",
@@ -145,6 +172,7 @@ def main():
 
     from benchmarks.common import FRAMEWORKS, run_worker, system_info
     from benchmarks.versions import check_imported_library, library_info
+    from benchmarks.workloads import has_hypergraphs
 
     unknown = set(args.frameworks or ()) - set(FRAMEWORKS)
     if unknown:
@@ -184,11 +212,29 @@ def main():
         if config_key(c) not in done
     ]
     print(f"{len(todo)} configurations to run ({len(done)} already done)")
+    supported = {task: has_hypergraphs(task) for task in ("layer", "hypergraph")}
+    for task, what, runs in (
+        ("layer", "HypergraphConv", "HypergraphConv layer runs"),
+        ("hypergraph", "HyperGCNDataset", "hypergraph task runs"),
+    ):
+        if not supported[task] and any(
+            needs_hypergraphs(c) and c[0] == task for c in todo
+        ):
+            print(f"this version has no {what}: its {runs} are recorded as unsupported")
     for i, argv in enumerate(todo, 1):
         t0 = time.time()
-        result, status = run_worker(
-            "benchmarks.pyg_comparison.worker", argv, args.memory_gb, args.timeout_s
-        )
+        if needs_hypergraphs(argv) and not supported[argv[0]]:
+            # for every framework, so that the figures compare the same rows
+            result, status = None, UNSUPPORTED
+        else:
+            result, status = run_worker(
+                "benchmarks.pyg_comparison.worker",
+                argv,
+                args.memory_gb,
+                args.timeout_s,
+            )
+            if status.startswith("error: unsupported"):
+                status = UNSUPPORTED
         record = {"config": config_key(argv), "status": status, **(result or {})}
         if result is None:  # keep the identifying fields of failed runs
             keys = argv[1::2]

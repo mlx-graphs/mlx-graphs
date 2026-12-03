@@ -14,7 +14,42 @@ DATA_DIR = os.environ.get("MLX_GRAPHS_BENCH_DATA") or os.path.join(
     REPO_ROOT, ".mlx_graphs_data"
 )
 LAYERS = ("gcn", "sage", "gin", "gat", "gatv2", "transformer")
+# layers of the layer task: the graph layers and HypergraphConv, which runs on
+# a random hypergraph instead (see random_hypergraph)
+LAYER_TASK_LAYERS = (*LAYERS, "hypergraph")
 HEADS = 4
+# average number of nodes of a hyperedge in the layer task (the HyperGCN
+# datasets have 3.0-4.5)
+HYPEREDGE_SIZE = 4
+HYPERGCN_DATASETS = (
+    "cocitation-cora",
+    "cocitation-citeseer",
+    "cocitation-pubmed",
+    "coauthorship-cora",
+    "coauthorship-dblp",
+)
+
+
+class Unsupported(Exception):
+    """The measured version of mlx-graphs does not have what a task needs."""
+
+
+def has_hypergraphs(task: str = "hypergraph") -> bool:
+    """Whether the checkout measured can run a hypergraph configuration
+    (workers import mlx_graphs from this checkout): the layer task needs
+    HypergraphConv, the hypergraph task also HyperGCNDataset. Checked on the
+    files, so that the caller does not import MLX."""
+    root = os.path.join(REPO_ROOT, "mlx_graphs")
+    needed = [os.path.join(root, "nn", "conv", "hypergraph_conv.py")]
+    if task == "hypergraph":
+        needed.append(os.path.join(root, "datasets", "hypergcn.py"))
+    return all(os.path.exists(path) for path in needed)
+
+
+def _require_hypergraphs(task: str):
+    if not has_hypergraphs(task):
+        what = "HypergraphConv" if task == "layer" else "HyperGCNDataset"
+        raise Unsupported(f"{what} is not in this version of mlx-graphs")
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +196,29 @@ def torch_device(framework: str):
 # ---------------------------------------------------------------------------
 
 
+def random_hypergraph(
+    num_nodes: int, num_memberships: int, size: int = HYPEREDGE_SIZE, seed: int = 0
+) -> tuple[np.ndarray, int]:
+    """Random ``[2, num_memberships]`` node-hyperedge memberships (int64) of
+    ``num_memberships // size`` hyperedges of about ``size`` uniform nodes,
+    and the number of hyperedges. A node can occur twice in a hyperedge, as
+    an edge can occur twice in :func:`random_graph`."""
+    rng = np.random.default_rng(seed)
+    num_hyperedges = max(num_memberships // size, 1)
+    nodes = rng.integers(0, num_nodes, num_memberships, dtype=np.int64)
+    # every hyperedge gets at least one node, the rest are spread uniformly
+    hyperedges = np.concatenate(
+        [
+            np.arange(num_hyperedges, dtype=np.int64),
+            rng.integers(0, num_hyperedges, num_memberships - num_hyperedges),
+        ]
+    )
+    return np.stack([nodes, np.sort(hyperedges)]), num_hyperedges
+
+
 def run_layer(args) -> dict:
+    if args.layer == "hypergraph":
+        return run_hypergraph_layer(args)
     edge_index = random_graph(args.num_nodes, args.num_edges)
     x = np.random.default_rng(1).standard_normal(
         (args.num_nodes, args.dim), dtype=np.float32
@@ -204,6 +261,69 @@ def run_layer(args) -> dict:
     fwd = time_fn(forward, args.repeats, args.warmup)
     both = time_fn(forward_backward, args.repeats, args.warmup)
     return {
+        "forward_ms": fwd["ms"],
+        "forward_backward_ms": both["ms"],
+        "forward_backward_ms_q1": both["ms_q1"],
+        "forward_backward_ms_q3": both["ms_q3"],
+    }
+
+
+def run_hypergraph_layer(args) -> dict:
+    """One HypergraphConv, forward and forward + backward, on a random
+    hypergraph whose ``num_edges`` memberships make ``num_edges / 4``
+    hyperedges. Both frameworks are given the number of hyperedges, which
+    they would otherwise read back from the device at every call."""
+    hyperedge_index, num_hyperedges = random_hypergraph(args.num_nodes, args.num_edges)
+    x = np.random.default_rng(1).standard_normal(
+        (args.num_nodes, args.dim), dtype=np.float32
+    )
+
+    if args.framework == "mlx-graphs":
+        _require_hypergraphs("layer")
+        import mlx.core as mx
+        import mlx.nn as nn
+
+        from mlx_graphs.nn import HypergraphConv
+
+        ei, feats = mx.array(hyperedge_index.astype(np.int32)), mx.array(x)
+        mx.eval(ei, feats)
+        layer = HypergraphConv(args.dim, args.dim)
+        mx.eval(layer.parameters())
+
+        def call(m):
+            return m(ei, feats, num_hyperedges=num_hyperedges)
+
+        loss_and_grad = nn.value_and_grad(layer, lambda m: (call(m) ** 2).mean())
+
+        def forward():
+            mx.eval(call(layer))
+
+        def forward_backward():
+            mx.eval(loss_and_grad(layer))
+
+    else:
+        import torch
+        from torch_geometric.nn import HypergraphConv
+
+        device, sync = torch_device(args.framework)
+        ei = torch.from_numpy(hyperedge_index).to(device)
+        feats = torch.from_numpy(x).to(device)
+        layer = HypergraphConv(args.dim, args.dim).to(device)
+
+        def forward():
+            with torch.no_grad():
+                layer(feats, ei, num_edges=num_hyperedges)
+            sync()
+
+        def forward_backward():
+            layer.zero_grad()
+            (layer(feats, ei, num_edges=num_hyperedges) ** 2).mean().backward()
+            sync()
+
+    fwd = time_fn(forward, args.repeats, args.warmup)
+    both = time_fn(forward_backward, args.repeats, args.warmup)
+    return {
+        "num_hyperedges": num_hyperedges,
         "forward_ms": fwd["ms"],
         "forward_backward_ms": both["ms"],
         "forward_backward_ms_q1": both["ms_q1"],
@@ -364,25 +484,29 @@ class Curves:
     def add(self, epoch, train_acc, val_acc, test_acc):
         self.epochs.append(epoch)
         self.train.append(float(train_acc))
-        self.val.append(float(val_acc))
+        self.val.append(None if val_acc is None else float(val_acc))
         self.test.append(float(test_acc))
 
     def summary(self, losses):
         """Final metrics, taken at the evaluation with the best validation
-        accuracy (the earliest one on ties), plus the full curves."""
-        best = int(np.argmax(self.val))
-        return {
+        accuracy (the earliest one on ties), plus the full curves. Without a
+        validation set (``val_acc`` given as ``None``), at the last
+        evaluation, and the result has no ``val_acc``."""
+        has_val = all(v is not None for v in self.val)
+        best = int(np.argmax(self.val)) if has_val else len(self.epochs) - 1
+        out = {
             "best_epoch": self.epochs[best],
             "train_acc": self.train[best],
-            "val_acc": self.val[best],
+            "val_acc": self.val[best] if has_val else None,
             "test_acc": self.test[best],
             "final_train_loss": float(np.mean(losses[-10:])),
             "loss_curve": [round(v, 5) for v in losses],
             "eval_epochs": self.epochs,
             "train_acc_curve": self.train,
-            "val_acc_curve": self.val,
+            "val_acc_curve": self.val if has_val else None,
             "test_acc_curve": self.test,
         }
+        return {k: v for k, v in out.items() if v is not None}
 
 
 def split_indices(rng, size, train=0.8, val=0.1):
@@ -664,5 +788,186 @@ def run_graph(args) -> dict:
         "epoch_ms_q1": float(q1),
         "epoch_ms_q3": float(q3),
         "total_s": total,
+        **curves.summary(losses),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Task 4: full-batch node classification on hypergraphs (HyperGCN datasets)
+# ---------------------------------------------------------------------------
+
+
+def load_hypergraph_dataset(name: str, seed: int) -> dict:
+    """Loads a HyperGCN dataset (``"<kind>-<name>"``) as numpy arrays.
+
+    The data comes from mlx-graphs' ``HyperGCNDataset`` (PyG has no loader
+    for it) and both frameworks train on the same arrays. One self-loop
+    hyperedge ``{v}`` is added per node, as AllSet and DHG-Bench do, since the
+    co-citation hypergraphs leave many nodes in no hyperedge. The split is
+    HyperGCN's split ``seed % 10``: train and test, no validation set.
+    """
+    import contextlib
+    import io
+
+    _require_hypergraphs("hypergraph")
+    from mlx_graphs.datasets import HyperGCNDataset
+
+    kind, dataset = name.split("-", 1)
+    with contextlib.redirect_stdout(io.StringIO()):
+        graph = HyperGCNDataset(dataset, kind=kind, base_dir=DATA_DIR)[0]
+    num_nodes = graph.num_nodes
+    num_hyperedges = graph.num_edges
+    edge_index = np.array(graph.edge_index).astype(np.int64)
+    loops = np.arange(num_nodes, dtype=np.int64)
+    edge_index = np.concatenate(
+        [edge_index, np.stack([loops, loops + num_hyperedges])], axis=1
+    )
+    split = seed % graph.train_mask.shape[1]
+    return {
+        "x": np.array(graph.node_features).astype(np.float32),
+        "hyperedge_index": edge_index,
+        "num_hyperedges": num_hyperedges + num_nodes,
+        "y": np.array(graph.node_labels).astype(np.int64),
+        "train": np.nonzero(np.array(graph.train_mask[:, split]))[0],
+        "test": np.nonzero(np.array(graph.test_mask[:, split]))[0],
+        "split": split,
+        "num_classes": int(np.array(graph.node_labels).max()) + 1,
+    }
+
+
+def run_hypergraph(args) -> dict:
+    """Same protocol as :func:`run_node` with HypergraphConv layers, except
+    that the metrics are taken at the last epoch (HyperGCN's splits have no
+    validation set to select an epoch on)."""
+    data = load_hypergraph_dataset(args.dataset, args.seed)
+    num_nodes, in_dim = data["x"].shape
+    num_hyperedges = data["num_hyperedges"]
+    dims = [in_dim] + [args.hidden] * (args.num_layers - 1) + [data["num_classes"]]
+    step_times, losses = [], []
+    start = time.perf_counter()
+
+    if args.framework == "mlx-graphs":
+        import mlx.core as mx
+        import mlx.nn as nn
+        import mlx.optimizers as optim
+
+        from mlx_graphs.nn import HypergraphConv
+
+        mx.random.seed(args.seed)
+        x, y = mx.array(data["x"]), mx.array(data["y"])
+        ei = mx.array(data["hyperedge_index"].astype(np.int32))
+        idx = {k: mx.array(data[k]) for k in ("train", "test")}
+        mx.eval(x, ei, y, idx)
+
+        class Model(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.convs = [HypergraphConv(a, b) for a, b in zip(dims, dims[1:])]
+                self.dropout = nn.Dropout(args.dropout)
+
+            def __call__(self, ei, x):
+                for conv in self.convs[:-1]:
+                    x = conv(ei, x, num_hyperedges=num_hyperedges)
+                    x = self.dropout(nn.relu(x))
+                return self.convs[-1](ei, x, num_hyperedges=num_hyperedges)
+
+        model = Model()
+        mx.eval(model.parameters())
+        # bias_correction=True: same update rule as torch.optim.Adam
+        optimizer = optim.Adam(learning_rate=args.lr, bias_correction=True)
+
+        def loss_fn(model):
+            logits = model(ei, x)
+            return nn.losses.cross_entropy(
+                logits[idx["train"]], y[idx["train"]], reduction="mean"
+            )
+
+        loss_and_grad = nn.value_and_grad(model, loss_fn)
+
+        def train_step():
+            model.train()
+            loss, grads = loss_and_grad(model)
+            optimizer.update(model, grads)
+            mx.eval(loss, model.parameters(), optimizer.state)
+            return loss
+
+        def evaluate():
+            model.eval()
+            pred = mx.argmax(model(ei, x), axis=1)
+            train, test = (
+                (pred[idx[k]] == y[idx[k]]).astype(mx.float32).mean().item()
+                for k in ("train", "test")
+            )
+            return train, None, test
+
+    else:
+        import torch
+        import torch.nn.functional as F
+        from torch_geometric.nn import HypergraphConv
+
+        torch.manual_seed(args.seed)
+        device, sync = torch_device(args.framework)
+        x = torch.from_numpy(data["x"]).to(device)
+        ei = torch.from_numpy(data["hyperedge_index"]).to(device)
+        y = torch.from_numpy(data["y"]).to(device)
+        idx = {k: torch.from_numpy(data[k]).to(device) for k in ("train", "test")}
+
+        class Model(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.convs = torch.nn.ModuleList(
+                    HypergraphConv(a, b) for a, b in zip(dims, dims[1:])
+                )
+                self.p = args.dropout
+
+            def forward(self, x, ei):
+                for conv in self.convs[:-1]:
+                    x = conv(x, ei, num_edges=num_hyperedges)
+                    x = F.dropout(F.relu(x), self.p, self.training)
+                return self.convs[-1](x, ei, num_edges=num_hyperedges)
+
+        model = Model().to(device)
+        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+
+        def train_step():
+            model.train()
+            optimizer.zero_grad()
+            loss = F.cross_entropy(model(x, ei)[idx["train"]], y[idx["train"]])
+            loss.backward()
+            optimizer.step()
+            sync()
+            return loss.detach()
+
+        @torch.no_grad()
+        def evaluate():
+            model.eval()
+            pred = model(x, ei).argmax(dim=1)
+            train, test = (
+                (pred[idx[k]] == y[idx[k]]).float().mean().item()
+                for k in ("train", "test")
+            )
+            return train, None, test
+
+    curves = Curves()
+    for epoch in range(args.epochs):
+        t0 = time.perf_counter()
+        loss = train_step()
+        step_times.append((time.perf_counter() - t0) * 1e3)
+        # read outside the timed section: the step already synchronized
+        losses.append(float(loss.item()))
+        if epoch % args.eval_every == args.eval_every - 1 or epoch == args.epochs - 1:
+            curves.add(epoch + 1, *evaluate())
+
+    timed = step_times[args.warmup :]
+    q1, median, q3 = np.percentile(timed, [25, 50, 75])
+    return {
+        "num_nodes": int(num_nodes),
+        "num_hyperedges": int(num_hyperedges),
+        "num_memberships": int(data["hyperedge_index"].shape[1]),
+        "split": int(data["split"]),
+        "epoch_ms": float(median),
+        "epoch_ms_q1": float(q1),
+        "epoch_ms_q3": float(q3),
+        "total_s": time.perf_counter() - start,
         **curves.summary(losses),
     }

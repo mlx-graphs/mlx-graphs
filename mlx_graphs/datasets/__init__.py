@@ -19,6 +19,9 @@ from .geom_gcn import WebKB, WikipediaNetwork, Actor  # noqa
 from .wikics import WikiCS  # noqa
 from .knowledge_graph import FB15k_237, WordNet18, WordNet18RR  # noqa
 from .fake import FakeDataset, FakeHeteroDataset  # noqa
+from .fake_hypergraph import FakeHyperGraphDataset  # noqa
+from .hypergcn import HyperGCNDataset  # noqa
+from .cornell_temporal_hypergraph import CornellTemporalHyperGraphDataset  # noqa
 from .jodie import JODIEDataset  # noqa
 from .lrgb import LRGBDataset  # noqa
 from .gnn_benchmark import GNNBenchmarkDataset  # noqa

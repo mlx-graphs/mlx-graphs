@@ -48,9 +48,10 @@ other down.
 
 | task | setup | reported |
 |---|---|---|
-| `layer` | one convolution layer (GCN, GraphSAGE, GIN, GAT, GATv2, TransformerConv) on uniform random graphs of 100k, 500k and 2M edges; 128 features in and out, 4 heads for the attention layers | median time of a forward pass and of a forward + backward pass; peak memory |
+| `layer` | one convolution layer (GCN, GraphSAGE, GIN, GAT, GATv2, TransformerConv, HypergraphConv) on uniform random graphs of 100k, 500k and 2M edges; 128 features in and out, 4 heads for the attention layers. HypergraphConv runs on a random hypergraph with as many node-hyperedge memberships as the graph has edges, in hyperedges of ~4 nodes | median time of a forward pass and of a forward + backward pass; peak memory |
 | `node` | full-batch node classification, 2-layer GCN / GraphSAGE / GAT, 64 hidden units, dropout 0.5, Adam (lr 0.01), 200 epochs (100 on ogbn-arxiv), on Cora, CiteSeer, PubMed, Amazon Photo / Computers, Coauthor CS / Physics and ogbn-arxiv; 3 seeds | median time per training step; training loss at every epoch; train / validation / test accuracy every 10 epochs; test accuracy at the best validation accuracy |
 | `graph` | graph classification on TU datasets (MUTAG, PROTEINS, NCI1, DD), 3 layers + mean pooling, batches of 64 graphs, 100 epochs, random 80/10/10 train / validation / test split; 3 seeds | median time per epoch, *including loading and batching the graphs*; mean training loss of every epoch; accuracies every 5 epochs; test accuracy at the best validation accuracy |
+| `hypergraph` | full-batch node classification on hypergraphs, 2 HypergraphConv layers, 64 hidden units, dropout 0.5, Adam (lr 0.01), 200 epochs, on the HyperGCN co-citation (Cora, CiteSeer, PubMed) and co-authorship (Cora, DBLP) hypergraphs with one self-loop hyperedge per node; seed *k* uses HyperGCN's train/test split *k*; 3 seeds | median time per training step; training loss at every epoch; train / test accuracy every 10 epochs; test accuracy at the last epoch (the splits have no validation set) |
 
 ## Do the models train the same?
 
@@ -91,6 +92,20 @@ measuring them does not change the timings. `--seeds` sets the seeds
   MPS alone takes ~1.4 GB.
 - mlx-graphs runs with its defaults: fused message passing in the `"auto"`
   format, eager execution (no `mx.compile`).
+- HypergraphConv: both frameworks are given the number of hyperedges
+  (`num_hyperedges` / `num_edges`), which they would otherwise read back from
+  the device at every call, and PyG's is built without attention, which
+  mlx-graphs' does not have. The hypergraph task loads its data through
+  mlx-graphs' `HyperGCNDataset` (PyG has no loader for it) and hands the same
+  arrays to PyG.
+
+## Versions without hypergraphs
+
+The hypergraph configurations need `HypergraphConv` (the `hypergraph` layer,
+in mlx-graphs since v0.8.0) and `HyperGCNDataset` (the `hypergraph` task).
+`run.py` checks the measured checkout for them and records the
+configurations it cannot run as `unsupported`, for every framework, without
+running them; `plot.py` and `history.py` leave them out.
 
 ## Not covered
 

@@ -15,9 +15,10 @@ Each section below is one machine. Click a figure to see it at full size.
 
 ## What is measured
 
-- **One layer**: one forward + backward pass of GCN, GraphSAGE, GIN, GAT and GATv2 on random graphs of 100k, 500k and 2M edges.
+- **One layer**: one forward + backward pass of GCN, GraphSAGE, GIN, GAT, GATv2 and HypergraphConv on random graphs (hypergraphs for HypergraphConv) of 100k, 500k and 2M edges.
 - **Node classification**: full-batch training of GCN, GraphSAGE and GAT on Cora, CiteSeer, PubMed, Amazon Photo / Computers, Coauthor CS / Physics and ogbn-arxiv, 3 seeds.
 - **Graph classification**: mini-batch training of GCN, GraphSAGE and GIN on the TU datasets MUTAG, PROTEINS, NCI1 and DD, 3 seeds.
+- **Hypergraph node classification**: full-batch training of 2 HypergraphConv layers on the HyperGCN co-citation (Cora, CiteSeer, PubMed) and co-authorship (Cora, DBLP) hypergraphs, 3 seeds.
 
 The scripts are in [benchmarks/pyg_comparison](https://github.com/mlx-graphs/mlx-graphs/tree/main/benchmarks/pyg_comparison). Its README describes how the comparison is kept fair, and every number of the figures is in a table in the `results.md` file next to them.
 
