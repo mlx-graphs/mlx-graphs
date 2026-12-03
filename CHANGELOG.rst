@@ -30,6 +30,13 @@ Hypergraph datasets
   and refuses anything else.
 - ``examples/compute_dataset_stats.py`` counts the hyperedges of a hypergraph
   as its edges, with ``memberships / nodes`` as its average degree.
+- **Benchmarks**: ``benchmarks/pyg_comparison`` compares ``HypergraphConv``
+  with PyG's (the ``hypergraph`` layer of the ``layer`` task, on random
+  hypergraphs) and trains it on the HyperGCN datasets (the new ``hypergraph``
+  task: time per epoch, loss curves, test accuracy at the last epoch).
+  Versions without ``HypergraphConv`` / ``HyperGCNDataset`` record those runs
+  as unsupported. ``plot.py`` fits long row labels and draws runs with a
+  single graph size (``--quick``), which it could not before.
 
 Large graphs
 ~~~~~~~~~~~~

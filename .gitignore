@@ -177,3 +177,7 @@ docs/build
 
 # VSCode files
 .vscode/
+
+
+benchmarks/**/results_files/
+benchmarks/**/results.html
