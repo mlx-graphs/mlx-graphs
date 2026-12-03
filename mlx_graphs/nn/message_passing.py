@@ -1,7 +1,17 @@
 import math
 from collections import OrderedDict
 from contextlib import contextmanager
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union, get_args
+from typing import (
+    Any,
+    Dict,
+    List,
+    Literal,
+    NamedTuple,
+    Optional,
+    Tuple,
+    Union,
+    get_args,
+)
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -139,13 +149,69 @@ def fused_message_passing_mode(
 
 
 class _CSREntry:
-    __slots__ = ("edge_index", "uses", "csr", "failed")
+    __slots__ = ("edge_index", "uses", "csr", "failed", "reversed")
 
     def __init__(self, edge_index: mx.array):
         self.edge_index = edge_index
         self.uses = 0
         self.csr: Any = None
         self.failed = False
+        # CSR of the reversed graph, derived from csr.transpose (see
+        # _reverse_csr); built on first use
+        self.reversed: Any = None
+
+
+class _ReversedCSR(NamedTuple):
+    """The CSR of the reversed graph (messages from ``edge_index[1]`` to
+    ``edge_index[0]``), read from the transpose that ``coo_to_csr`` builds
+    for ``edge_index``: no second sort. Has the fields :meth:`_fused_spmm`
+    reads from a CSR."""
+
+    rowptr: mx.array
+    col: mx.array
+    # original (COO) index of each edge, in the order of col
+    perm: mx.array
+    long_rows: Any
+    # the backward pass runs on the transpose of the reversed graph, which is
+    # the CSR of edge_index itself
+    transpose: Any
+
+
+def _reverse_csr(csr: Any) -> Optional[_ReversedCSR]:
+    """The reversed graph of a CSR with a transpose, or ``None`` without one
+    (older mlx-cluster, or ``transpose=False``)."""
+    t = getattr(csr, "transpose", None)
+    if t is None:
+        return None
+    num_edges = t.perm.shape[0]
+    # edge k of the CSR is edge inverse[k] of its transpose. A scatter (no
+    # sort), in int32: the GPU scatter does not support int64.
+    if num_edges < 2**31:
+        inverse = (
+            mx.zeros((num_edges,), dtype=mx.int32)
+            .at[t.perm.astype(mx.int32)]
+            .add(mx.arange(num_edges, dtype=mx.int32))
+            .astype(t.perm.dtype)
+        )
+    else:
+        inverse = mx.argsort(t.perm).astype(t.perm.dtype)
+    fields = {
+        "rowptr": csr.rowptr,
+        "col": csr.col,
+        "perm": inverse,
+        "long_rows": getattr(csr, "long_rows", None),
+    }
+    if "edge" in t._fields:
+        edge_dtype = t.edge.dtype if t.edge is not None else csr.perm.dtype
+        fields["edge"] = csr.perm.astype(edge_dtype)
+    edge = getattr(t, "edge", None)
+    return _ReversedCSR(
+        rowptr=t.rowptr,
+        col=t.col,
+        perm=edge if edge is not None else csr.perm[t.perm],
+        long_rows=getattr(t, "long_rows", None),
+        transpose=t._replace(**fields),
+    )
 
 
 class _CSRCache:
@@ -211,6 +277,26 @@ class _CSRCache:
             # possible while tracing (edge_index is an input of mx.compile).
             entry.failed = True
         return entry.csr
+
+    def get_reversed(
+        self, edge_index: mx.array, num_rows: int, num_cols: int, convert: bool
+    ) -> Optional[_ReversedCSR]:
+        """CSR of the reversed graph of ``edge_index`` (``num_rows`` and
+        ``num_cols`` are those of ``edge_index`` itself), read from the
+        transpose of its CSR. With ``convert``, ``edge_index`` is converted if
+        needed (``format="csr"``); otherwise only an existing conversion is
+        used and no use is counted (``"auto"``: the forward direction decides
+        when to convert). ``None`` means the COO kernel."""
+        if convert:
+            self.get(edge_index, num_rows, num_cols)
+        key = (id(edge_index), num_rows, num_cols)
+        entry = self._entries.get(key)
+        if entry is None or entry.edge_index is not edge_index or entry.csr is None:
+            return None
+        self._entries.move_to_end(key)
+        if entry.reversed is None:
+            entry.reversed = _reverse_csr(entry.csr)
+        return entry.reversed
 
     def get_cached(self, edge_index: mx.array, num_rows: int, num_cols: int):
         """Return prepared CSR without converting or counting a new use."""
@@ -480,21 +566,7 @@ class MessagePassing(nn.Module):
         message_kwargs = message_kwargs or {}
         aggregate_kwargs = aggregate_kwargs or {}
         update_kwargs = update_kwargs or {}
-        if not (isinstance(edge_index, mx.array) and edge_index.shape[0] == 2):
-            raise ValueError("Edge index should be an array with shape (2, |E|)")
-        if isinstance(node_features, tuple):
-            if len(node_features) != 2 or not all(
-                isinstance(array, mx.array) for array in node_features
-            ):
-                raise ValueError(
-                    "Invalid shape for `node_features`, should be a tuple of 2 mx.array"
-                )
-        else:
-            if not isinstance(node_features, mx.array):
-                raise ValueError(
-                    "Invalid shape for `node_features`, should be an `mx.array`,",
-                    f"found {type(node_features)}",
-                )
+        self._check_propagate_inputs(edge_index, node_features)
 
         # Messages are aggregated onto destination nodes, so the output has one
         # row per destination node. For a (src, dst) tuple (bipartite graphs,
@@ -536,6 +608,89 @@ class MessagePassing(nn.Module):
         )
 
         return output
+
+    def propagate_reversed(
+        self,
+        edge_index: mx.array,
+        node_features: Union[mx.array, Tuple[mx.array, mx.array]],
+        message_kwargs: Optional[Dict] = None,
+        aggregate_kwargs: Optional[Dict] = None,
+        update_kwargs: Optional[Dict] = None,
+    ) -> mx.array:
+        """:meth:`propagate` on the reversed graph: messages go from the nodes
+        of ``edge_index[1]`` to those of ``edge_index[0]``.
+
+        Gives the same result as ``propagate(edge_index[::-1], ...)``. With
+        fused message passing, it reuses the CSR conversion of
+        ``edge_index`` itself (the transpose that the conversion builds)
+        instead of converting a reversed copy, which is a new array, and so a
+        new graph for the CSR cache, at every call. Use it when a layer
+        passes messages both ways on one graph (e.g. nodes -> hyperedges ->
+        nodes).
+
+        Args:
+            edge_index: Graph representation of shape `[2, num_edges]`, in
+                its forward direction (the one :meth:`propagate` would use).
+            node_features: Features of the ``edge_index[1]`` side, or a
+                ``(src, dst)`` tuple: ``src`` for the ``edge_index[1]`` side,
+                ``dst`` for the ``edge_index[0]`` side (the output has one row
+                per ``dst`` node).
+            message_kwargs: Arguments to pass to the `message` method; a
+                per-edge ``edge_weights`` is in the order of ``edge_index``.
+            aggregate_kwargs: Arguments to pass to the `aggregate` method
+            update_kwargs: Arguments to pass to the `update_nodes` method
+        """
+        message_kwargs = message_kwargs or {}
+        self._check_propagate_inputs(edge_index, node_features)
+        # Only the default fused aggregation knows the reversed CSR; a layer
+        # with its own message_and_aggregate, or max/min, takes the reversed
+        # copy (as propagate(edge_index[::-1]) would).
+        if (
+            type(self).message_and_aggregate is MessagePassing.message_and_aggregate
+            and self.aggr in ("add", "mean")
+            and self._can_fuse(
+                edge_index, node_features, message_kwargs, aggregate_kwargs
+            )
+        ):
+            self.num_nodes = (
+                node_features
+                if isinstance(node_features, mx.array)
+                else node_features[1]
+            ).shape[0]
+            x = node_features[0] if isinstance(node_features, tuple) else node_features
+            weights = message_kwargs.get("edge_weights", None)
+            if weights is not None and weights.size == edge_index.shape[1]:
+                weights = weights.reshape(-1)  # one scalar per edge
+            aggregated = self._fused_spmm(edge_index, x, weights, reverse=True)
+            return self.update_nodes(aggregated=aggregated, **(update_kwargs or {}))
+        return self.propagate(
+            edge_index[::-1],
+            node_features,
+            message_kwargs=message_kwargs,
+            aggregate_kwargs=aggregate_kwargs,
+            update_kwargs=update_kwargs,
+        )
+
+    def _check_propagate_inputs(
+        self,
+        edge_index: mx.array,
+        node_features: Union[mx.array, Tuple[mx.array, mx.array]],
+    ) -> None:
+        if not (isinstance(edge_index, mx.array) and edge_index.shape[0] == 2):
+            raise ValueError("Edge index should be an array with shape (2, |E|)")
+        if isinstance(node_features, tuple):
+            if len(node_features) != 2 or not all(
+                isinstance(array, mx.array) for array in node_features
+            ):
+                raise ValueError(
+                    "Invalid shape for `node_features`, should be a tuple of 2 mx.array"
+                )
+        else:
+            if not isinstance(node_features, mx.array):
+                raise ValueError(
+                    "Invalid shape for `node_features`, should be an `mx.array`,",
+                    f"found {type(node_features)}",
+                )
 
     def _softmax_aggregate(
         self,
@@ -708,10 +863,16 @@ class MessagePassing(nn.Module):
         return weighted_extremum(x, weights)
 
     def _fused_spmm(
-        self, edge_index: mx.array, x: mx.array, weights: Optional[mx.array]
+        self,
+        edge_index: mx.array,
+        x: mx.array,
+        weights: Optional[mx.array],
+        reverse: bool = False,
     ) -> mx.array:
         """The SpMM kernels, on source features ``x`` and optional weights
-        (one per edge, flattened, or ``[num_edges, heads]``)."""
+        (one per edge, flattened, or ``[num_edges, heads]``). With
+        ``reverse``, messages go from ``edge_index[1]`` to ``edge_index[0]``
+        (see :meth:`propagate_reversed`)."""
         reduce = "sum" if self.aggr == "add" else self.aggr  # mean / max / min
         num_edges = edge_index.shape[1]
         out_shape = (self.num_nodes, *x.shape[1:])
@@ -731,7 +892,12 @@ class MessagePassing(nn.Module):
             heads = 1
             xs = [x.reshape(x.shape[0], math.prod(x.shape[1:]))]
 
-        csr = self._fused_csr(edge_index, x.shape[0])
+        if reverse:
+            dst_idx, src_idx = edge_index[0], edge_index[1]
+            csr = self._fused_csr_reversed(edge_index, x.shape[0])
+        else:
+            dst_idx, src_idx = edge_index[1], edge_index[0]
+            csr = self._fused_csr(edge_index, x.shape[0])
         if csr is not None:
             if weights is not None:
                 weights = weights[csr.perm]
@@ -755,8 +921,8 @@ class MessagePassing(nn.Module):
         else:
             outs = [
                 _spmm_coo(
-                    edge_index[1],
-                    edge_index[0],
+                    dst_idx,
+                    src_idx,
                     xs[h],
                     None
                     if weights is None
@@ -778,6 +944,18 @@ class MessagePassing(nn.Module):
         if fmt == "auto":
             return _csr_cache.get_if_worth_it(edge_index, self.num_nodes, num_src_nodes)
         return None
+
+    def _fused_csr_reversed(self, edge_index: mx.array, num_src_nodes: int):
+        """CSR of the reversed graph of ``edge_index`` (messages from
+        ``edge_index[1]`` to ``edge_index[0]``), or ``None`` for COO. It is
+        cached with ``edge_index`` itself, whose sources are this call's
+        destinations and the other way round."""
+        fmt = _fused_format_override or self._fused_format
+        if fmt not in ("csr", "auto"):
+            return None
+        return _csr_cache.get_reversed(
+            edge_index, num_src_nodes, self.num_nodes, convert=fmt == "csr"
+        )
 
     def message(
         self, src_features: mx.array, dst_features: mx.array, **kwargs

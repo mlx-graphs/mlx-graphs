@@ -147,19 +147,23 @@ class HypergraphConv(MessagePassing):
         project_first = self.node_features_dim > self.out_features_dim
         x = self.lin(node_features) if project_first else node_features
 
+        # Both normalizations depend only on the receiving row, so each pass is
+        # an unweighted sum followed by a scaling of its rows.
         # nodes -> hyperedges: mean of the member nodes (a (src, dst) tuple:
         # the dst array only gives the number of hyperedges)
         hyperedge_features = self.propagate(
             edge_index=hyperedge_index,
             node_features=(x, mx.zeros((num_hyperedges, 1), dtype)),
-            message_kwargs={"edge_weights": edge_norm[edge_idx]},
         )
-        # hyperedges -> nodes: normalized by D
-        out = self.propagate(
-            edge_index=mx.stack([edge_idx, node_idx]),
+        hyperedge_features = hyperedge_features * edge_norm[:, None]
+        # hyperedges -> nodes, normalized by D. The same memberships read the
+        # other way: propagate_reversed reuses the CSR of hyperedge_index (its
+        # transpose) instead of converting a reversed copy at every call.
+        out = self.propagate_reversed(
+            edge_index=hyperedge_index,
             node_features=(hyperedge_features, mx.zeros((num_nodes, 1), dtype)),
-            message_kwargs={"edge_weights": node_norm[node_idx]},
         )
+        out = out * node_norm[:, None]
 
         if not project_first:
             out = self.lin(out)

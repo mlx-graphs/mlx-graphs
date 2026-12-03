@@ -158,3 +158,37 @@ def test_tuple_of_same_features_matches_single_array(aggr):
     out_tuple = mpnn((x, x), edge_index, edge_weights=None)
 
     assert mx.allclose(out_single, out_tuple)
+
+
+@pytest.mark.parametrize("aggr", ["add", "mean", "max"])
+def test_propagate_reversed_sends_messages_back(aggr):
+    """Messages from edge_index[1] to edge_index[0], as on the reversed graph:
+    2 papers send back to the 5 authors that wrote them."""
+    mpnn = MPNN(aggr=aggr)
+    edge_index = mx.array([[0, 1, 4, 1], [0, 0, 1, 1]])  # author -> paper
+    x_papers = mx.array([[10.0], [20.0]])
+    weights = mx.array([1.0, 2.0, 3.0, 4.0])
+
+    out = mpnn.propagate_reversed(
+        edge_index,
+        (x_papers, mx.zeros((5, 1))),
+        message_kwargs={"edge_weights": weights},
+    )
+    expected = mpnn.propagate(
+        edge_index[::-1],
+        (x_papers, mx.zeros((5, 1))),
+        message_kwargs={"edge_weights": weights},
+    )
+    assert out.shape == (5, 1)  # one row per author
+    assert mx.array_equal(out, expected)
+    if aggr == "add":
+        # author 1 wrote both papers: 2 * 10 + 4 * 20; authors 2, 3 wrote none
+        assert out.reshape(-1).tolist() == [10.0, 100.0, 0.0, 0.0, 60.0]
+
+
+def test_propagate_reversed_checks_inputs():
+    mpnn = MPNN()
+    with pytest.raises(ValueError):
+        mpnn.propagate_reversed(mx.array([0, 1]), mx.zeros((2, 1)))
+    with pytest.raises(ValueError):
+        mpnn.propagate_reversed(mx.array([[0], [1]]), (mx.zeros((2, 1)),))
