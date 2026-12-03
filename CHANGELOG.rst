@@ -13,6 +13,24 @@ Changelog
 Unreleased
 ----------
 
+Hypergraph datasets
+~~~~~~~~~~~~~~~~~~~
+
+- **Datasets**: ``HyperGCNDataset``, the co-citation (Cora, CiteSeer,
+  PubMed) and co-authorship (Cora, DBLP) hypergraphs of HyperGCN with their
+  10 train/test splits, the standard node classification benchmarks of
+  hypergraph neural networks; ``CornellTemporalHyperGraphDataset``, the
+  temporal higher-order networks of PyG's dataset of that name, with one
+  ``HyperGraphData`` per split (timestamps in ``edge_timestamp``) instead of
+  PyG's one graph per simplex; and ``FakeHyperGraphDataset``, random
+  hypergraphs for tests. All return ``HyperGraphData``.
+- HyperGCN only publishes pickles: they are read by
+  ``datasets.utils.safe_pickle.restricted_pickle_load``, which only builds
+  containers, NumPy arrays and SciPy CSR matrices (without needing SciPy)
+  and refuses anything else.
+- ``examples/compute_dataset_stats.py`` counts the hyperedges of a hypergraph
+  as its edges, with ``memberships / nodes`` as its average degree.
+
 Large graphs
 ~~~~~~~~~~~~
 

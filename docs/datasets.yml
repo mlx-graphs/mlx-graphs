@@ -5,7 +5,9 @@
 # with the conventions of that script: avg_degree = 2 * edges / nodes;
 # collections give the number of graphs and "~" averages per graph (over the
 # split that "Load with" loads); heterogeneous graphs count the nodes and edges
-# of all types; temporal graphs count each event as an edge.
+# of all types; temporal graphs count each event as an edge; hypergraphs count
+# hyperedges as edges, with avg_degree = memberships / nodes (the average
+# number of hyperedges of a node).
 
 - name: Karate Club
   class: KarateClubDataset
@@ -501,3 +503,51 @@
   avg_degree: "115.27"
   features: edge
   labels: edge
+
+# Hypergraphs (HyperGraphData): edges are hyperedges, avg_degree is the number
+# of hyperedges per node; the 10 train/test splits of HyperGCN are masks
+- name: Cora co-citation (hypergraph)
+  class: HyperGCNDataset
+  args: '"cora", kind="cocitation"'
+  graphs: "1"
+  nodes: "2,708"
+  edges: "1,579"
+  avg_degree: "1.77"
+  features: node
+  labels: node
+- name: CiteSeer co-citation (hypergraph)
+  class: HyperGCNDataset
+  args: '"citeseer", kind="cocitation"'
+  graphs: "1"
+  nodes: "3,312"
+  edges: "1,079"
+  avg_degree: "1.04"
+  features: node
+  labels: node
+- name: PubMed co-citation (hypergraph)
+  class: HyperGCNDataset
+  args: '"pubmed", kind="cocitation"'
+  graphs: "1"
+  nodes: "19,717"
+  edges: "7,963"
+  avg_degree: "1.76"
+  features: node
+  labels: node
+- name: Cora co-authorship (hypergraph)
+  class: HyperGCNDataset
+  args: '"cora", kind="coauthorship"'
+  graphs: "1"
+  nodes: "2,708"
+  edges: "1,072"
+  avg_degree: "1.69"
+  features: node
+  labels: node
+- name: DBLP co-authorship (hypergraph)
+  class: HyperGCNDataset
+  args: '"dblp", kind="coauthorship"'
+  graphs: "1"
+  nodes: "41,302"
+  edges: "22,363"
+  avg_degree: "2.41"
+  features: node
+  labels: node
