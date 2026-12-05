@@ -181,10 +181,12 @@ def test_hypergraph_conv_invalid_inputs():
 
 
 @pytest.mark.skipif(not mp.HAS_FUSED_KERNELS, reason="mlx_cluster SpMM not installed")
+@pytest.mark.parametrize("fmt", ["coo", "csr", "auto"])
 @pytest.mark.parametrize("out_dim", [6, 20])
 @pytest.mark.parametrize("use_weights", [False, True])
-def test_hypergraph_conv_fused_matches_gather_scatter(out_dim, use_weights):
+def test_hypergraph_conv_fused_matches_gather_scatter(fmt, out_dim, use_weights):
     hyperedge_index, x, weights = make_hypergraph()
+    hyperedge_index = mx.array(hyperedge_index)  # the same array every call
     layer = HypergraphConv(DIM, out_dim)
     args = dict(
         hyperedge_weights=mx.array(weights) if use_weights else None,
@@ -192,13 +194,47 @@ def test_hypergraph_conv_fused_matches_gather_scatter(out_dim, use_weights):
     )
 
     def loss_fn(features):
-        return layer(mx.array(hyperedge_index), features, **args).square().sum()
+        return layer(hyperedge_index, features, **args).square().sum()
 
-    fused = layer(mx.array(hyperedge_index), mx.array(x), **args)
-    fused_grad = mx.grad(loss_fn)(mx.array(x))
+    mp.clear_csr_cache()
+    with fused_message_passing_mode(True, format=fmt):
+        # "auto" switches to the CSR (both directions) after a few uses
+        for _ in range(mp._AUTO_CSR_MIN_USES):
+            layer(hyperedge_index, mx.array(x), **args)
+        fused = layer(hyperedge_index, mx.array(x), **args)
+        fused_grad = mx.grad(loss_fn)(mx.array(x))
     with fused_message_passing_mode(False):
-        reference = layer(mx.array(hyperedge_index), mx.array(x), **args)
+        reference = layer(hyperedge_index, mx.array(x), **args)
         reference_grad = mx.grad(loss_fn)(mx.array(x))
 
     assert_close(fused, reference, FUSED_TOL)
     assert_close(fused_grad, reference_grad, FUSED_TOL)
+
+
+@pytest.mark.skipif(not mp.HAS_FUSED_KERNELS, reason="mlx_cluster SpMM not installed")
+@pytest.mark.parametrize("fmt", ["csr", "auto"])
+def test_hypergraph_conv_converts_once(monkeypatch, fmt):
+    """Both passes, forward and backward, use one CSR conversion of
+    hyperedge_index: the hyperedges -> nodes pass reads its transpose."""
+    conversions = {"n": 0}
+    original = mp._coo_to_csr
+
+    def counting(*args, **kwargs):
+        conversions["n"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mp, "_coo_to_csr", counting)
+    monkeypatch.setattr(mp, "_AUTO_CSR_MIN_EDGES", 1)  # "auto": as a large graph
+    hyperedge_index, x, _ = make_hypergraph()
+    hyperedge_index, x = mx.array(hyperedge_index), mx.array(x)
+    layer = HypergraphConv(DIM, 6)
+
+    def loss_fn(features):
+        return layer(hyperedge_index, features).square().sum()
+
+    mp.clear_csr_cache()
+    with fused_message_passing_mode(True, format=fmt):
+        for _ in range(6):
+            mx.eval(layer(hyperedge_index, x), mx.grad(loss_fn)(x))
+    assert conversions["n"] == 1
+    assert len(mp._csr_cache._entries) == 1
