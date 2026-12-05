@@ -934,6 +934,9 @@
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/fused_message_passing_mode/</loc>
       </url>
       <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/gatv2_score_kernel_mode/</loc>
+      </url>
+      <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/gcn_norm/</loc>
       </url>
       <url>
@@ -977,6 +980,9 @@
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/set_fused_message_passing/</loc>
+      </url>
+      <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/set_gatv2_score_kernel/</loc>
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/nn/to_hetero/</loc>

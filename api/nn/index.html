@@ -12615,6 +12615,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -12755,6 +12759,60 @@
     
   
   is_fused_message_passing_enabled
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./set_gatv2_score_kernel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  set_gatv2_score_kernel
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./gatv2_score_kernel_mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  gatv2_score_kernel_mode
 
     
   </span>
@@ -19368,6 +19426,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Fused message passing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gatv2-attention-scores" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        GATv2 attention scores
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -20620,6 +20695,26 @@ modifying an <code>edge_index</code> in place.</p>
 </span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="k">with</span> <span class="n">gnn</span><span class="o">.</span><span class="n">fused_message_passing_mode</span><span class="p">(</span><span class="kc">False</span><span class="p">):</span>
 </span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">reference</span> <span class="o">=</span> <span class="n">model</span><span class="p">(</span><span class="n">edge_index</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span>
 </span></code></pre></div>
+<h3 id="gatv2-attention-scores">GATv2 attention scores<a class="headerlink" href="#gatv2-attention-scores" title="Permanent link">&para;</a></h3>
+<p>On the fused path, <code>GATv2Conv</code> computes its attention scores with one of two
+kernels, which give the same results. On the Metal GPU, graphs with <strong>at least
+1M edges</strong> use <code>mlx_cluster.gatv2_scores</code>, whose backward pass sums each node's
+edges on the CSR instead of adding them with atomics: it was 1.4–1.7× faster
+per layer on an M1 and 1.06–1.21× on an M3 Pro on such graphs. Smaller graphs
+use the in-tree Metal kernel, as do layers with edge features. 1M edges is also
+where <code>format="auto"</code> converts a graph to CSR on first use, so the CSR that
+<code>gatv2_scores</code> needs costs no extra sort. It requires an <code>mlx-cluster</code> with
+<code>gatv2_scores</code>; with an older one, every graph uses the in-tree kernel.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Force a kernel for every GATv2Conv ("auto" is the default)</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">gnn</span><span class="o">.</span><span class="n">set_gatv2_score_kernel</span><span class="p">(</span><span class="s2">"mlx_cluster"</span><span class="p">)</span>  <span class="c1"># or "metal"</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="c1"># Or only for a block of code</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="k">with</span> <span class="n">gnn</span><span class="o">.</span><span class="n">gatv2_score_kernel_mode</span><span class="p">(</span><span class="s2">"metal"</span><span class="p">):</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">out</span> <span class="o">=</span> <span class="n">model</span><span class="p">(</span><span class="n">edge_index</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span>
+</span></code></pre></div>
+<p><code>"mlx_cluster"</code> uses it on graphs of any size; on graphs whose CSR isn't
+already cached (e.g. smaller graphs with <code>add_self_loops=True</code>, which builds a
+new <code>edge_index</code> on every call), that adds a sort of the edges per call.</p>
 <table>
 <thead>
 <tr>
@@ -20643,6 +20738,14 @@ modifying an <code>edge_index</code> in place.</p>
 <tr>
 <td><a href="../nn/is_fused_message_passing_enabled/"><code>is_fused_message_passing_enabled()</code></a></td>
 <td>Whether fused message passing is enabled and the kernels are available.</td>
+</tr>
+<tr>
+<td><a href="../nn/set_gatv2_score_kernel/"><code>set_gatv2_score_kernel()</code></a></td>
+<td>Chooses the kernel that computes the attention scores of <a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;GATv2Conv&lt;/span&gt;" href="GATv2Conv/#mlx_graphs.nn.GATv2Conv"><code>GATv2Conv</code></a> on the fused message-passing path.</td>
+</tr>
+<tr>
+<td><a href="../nn/gatv2_score_kernel_mode/"><code>gatv2_score_kernel_mode()</code></a></td>
+<td>Context manager version of <a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-function&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-function-name&quot;&gt;set_gatv2_score_kernel&lt;/span&gt;" href="set_gatv2_score_kernel/#mlx_graphs.nn.set_gatv2_score_kernel"><code>set_gatv2_score_kernel()</code></a>.</td>
 </tr>
 <tr>
 <td><a href="../nn/clear_csr_cache/"><code>clear_csr_cache()</code></a></td>
@@ -20715,14 +20818,14 @@ a model written with message passing layers, <code>Linear</code> layers and
 activations) into a heterogeneous one, with one copy of every message passing
 layer per edge type and of every other layer per node type, like PyG's
 <code>to_hetero</code>. The converted model takes dicts keyed by node and edge types.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">mlx_graphs.nn</span><span class="w"> </span><span class="kn">import</span> <span class="n">GraphSAGE</span><span class="p">,</span> <span class="n">to_hetero</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">model</span> <span class="o">=</span> <span class="n">to_hetero</span><span class="p">(</span>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="n">GraphSAGE</span><span class="p">(</span><span class="mi">64</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="n">num_layers</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">out_features_dim</span><span class="o">=</span><span class="mi">4</span><span class="p">),</span>
-</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="n">data</span><span class="o">.</span><span class="n">metadata</span><span class="p">(),</span>
-</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">input_dims</span><span class="o">=</span><span class="n">data</span><span class="o">.</span><span class="n">num_node_features</span><span class="p">,</span>  <span class="c1"># no lazy sizes in MLX</span>
-</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="p">)</span>
-</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">out</span> <span class="o">=</span> <span class="n">model</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">edge_index_dict</span><span class="p">,</span> <span class="n">data</span><span class="o">.</span><span class="n">node_features_dict</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">mlx_graphs.nn</span><span class="w"> </span><span class="kn">import</span> <span class="n">GraphSAGE</span><span class="p">,</span> <span class="n">to_hetero</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">model</span> <span class="o">=</span> <span class="n">to_hetero</span><span class="p">(</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="n">GraphSAGE</span><span class="p">(</span><span class="mi">64</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="n">num_layers</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">out_features_dim</span><span class="o">=</span><span class="mi">4</span><span class="p">),</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="n">data</span><span class="o">.</span><span class="n">metadata</span><span class="p">(),</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="n">input_dims</span><span class="o">=</span><span class="n">data</span><span class="o">.</span><span class="n">num_node_features</span><span class="p">,</span>  <span class="c1"># no lazy sizes in MLX</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="p">)</span>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">out</span> <span class="o">=</span> <span class="n">model</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">edge_index_dict</span><span class="p">,</span> <span class="n">data</span><span class="o">.</span><span class="n">node_features_dict</span><span class="p">)</span>
 </span></code></pre></div>
 <table>
 <thead>

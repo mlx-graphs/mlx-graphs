@@ -12752,6 +12752,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -12892,6 +12896,60 @@
     
   
   is_fused_message_passing_enabled
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../api/nn/set_gatv2_score_kernel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  set_gatv2_score_kernel
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../api/nn/gatv2_score_kernel_mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  gatv2_score_kernel_mode
 
     
   </span>
@@ -19551,7 +19609,7 @@
 <p>Two cases are already covered without a kernel of your own:</p>
 <ul>
 <li><strong>The message is a weighted sum of neighbor features</strong> (<code>edge_weight * x_j</code>, mean, sum): decorate the layer with <a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-function&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-function-name&quot;&gt;fused_message_passing&lt;/span&gt;" href="../../../api/nn/fused_message_passing/#mlx_graphs.nn.fused_message_passing"><code>@fused_message_passing</code></a>, which aggregates with one sparse-dense matrix product and never builds the message array. See <a href="../writing-layers/#speed">Writing your own layers</a>.</li>
-<li><strong>The attention of GAT, GATv2 and TransformerConv</strong>: the built-in layers already use the two kernels above.</li>
+<li><strong>The attention of GAT, GATv2 and TransformerConv</strong>: the built-in layers already use the two kernels above. GATv2 switches to <code>mlx_cluster.gatv2_scores</code> on graphs with at least 1M edges (see <a href="../../../api/nn/#gatv2-attention-scores">GATv2 attention scores</a>).</li>
 </ul>
 <p>Write a kernel when the expensive part is something else, typically <strong>a per-edge quantity computed from the features of both ends</strong> (a score, a distance, a gate) that the layer needs before its weighted sum. The kernel computes it directly from the node features, so the <code>[num_edges, features]</code> intermediates never exist.</p>
 <h2 id="the-example-a-per-edge-dot-product">The example: a per-edge dot product<a class="headerlink" href="#the-example-a-per-edge-dot-product" title="Permanent link">&para;</a></h2>

@@ -12591,6 +12591,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -12731,6 +12735,60 @@
     
   
   is_fused_message_passing_enabled
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/nn/set_gatv2_score_kernel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  set_gatv2_score_kernel
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/nn/gatv2_score_kernel_mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  gatv2_score_kernel_mode
 
     
   </span>
@@ -19147,6 +19205,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0-8-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        0.8.1
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0-8-0" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -19470,6 +19539,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0-8-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        0.8.1
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0-8-0" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -19790,22 +19870,37 @@
 
 <h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
 <p>Every release of mlx-graphs, newest first, with the notes of its <a href="https://github.com/mlx-graphs/mlx-graphs/releases">GitHub release</a> and, for some versions, hand-written notes from <a href="https://github.com/mlx-graphs/mlx-graphs/blob/main/CHANGELOG.rst"><code>CHANGELOG.rst</code></a>. The packages are on <a href="https://pypi.org/project/mlx-graphs/#history">PyPI</a>.</p>
+<h2 id="v0-8-1">0.8.1<a class="headerlink" href="#v0-8-1" title="Permanent link">&para;</a></h2>
+<p class="mg-release-meta">2026-12-05 &middot; <a href="https://github.com/mlx-graphs/mlx-graphs/compare/v0.8.0...v0.8.1">Full diff</a> &middot; <a href="https://pypi.org/project/mlx-graphs/0.8.1/">PyPI</a></p>
+<h3 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GATv2Conv</code> computes its attention scores with <code>mlx_cluster.gatv2_scores</code>
+    on the Metal GPU for graphs with at least 1M edges (needs an mlx-cluster
+    with <code>gatv2_scores</code>), and with the in-tree Metal kernel otherwise. The
+    mlx-cluster kernel's backward pass sums each node's edges on the CSR
+    instead of using atomics: 1.4-1.7x faster per layer on an M1 and
+    1.06-1.21x on an M3 Pro on such graphs, with the same results.
+    <code>set_gatv2_score_kernel</code> / <code>gatv2_score_kernel_mode</code> force either
+    kernel. <code>benchmarks/kernels/gatv2_scores.py</code> compares the kernels, on
+    real graphs too (<code>--datasets</code>).</li>
+</ul>
+<h3 id="v0-8-1-prs">Pull requests<a class="headerlink" href="#v0-8-1-prs" title="Permanent link">&para;</a></h3>
+<p><strong>Performance</strong></p>
+<ul>
+<li><strong>nn:</strong> use mlx_cluster.gatv2_scores for GATv2 on graphs with 1M+ edges (<a href="https://github.com/mlx-graphs/mlx-graphs/pull/228">#228</a>)</li>
+</ul>
 <h2 id="v0-8-0">0.8.0<a class="headerlink" href="#v0-8-0" title="Permanent link">&para;</a></h2>
-<p class="mg-release-meta">2026-12-02 &middot; <a href="https://github.com/mlx-graphs/mlx-graphs/compare/v0.7.0...v0.8.0">Full diff</a> &middot; <a href="https://pypi.org/project/mlx-graphs/0.8.0/">PyPI</a></p>
-<p><strong>Features</strong></p>
+<p class="mg-release-meta">2026-12-02 &middot; <a href="https://github.com/mlx-graphs/mlx-graphs/releases/tag/v0.8.0">GitHub release</a> &middot; <a href="https://github.com/mlx-graphs/mlx-graphs/compare/v0.7.0...v0.8.0">Full diff</a> &middot; <a href="https://pypi.org/project/mlx-graphs/0.8.0/">PyPI</a></p>
+<!-- source: github-release v0.8.0 -->
+<p><strong>What's Changed</strong></p>
 <ul>
-<li><strong>explain:</strong> add PGExplainer (<a href="https://github.com/mlx-graphs/mlx-graphs/pull/240">#240</a>)</li>
-<li><strong>data:</strong> add HyperGraphData with correct batching (<a href="https://github.com/mlx-graphs/mlx-graphs/pull/242">#242</a>)</li>
-<li><strong>nn:</strong> add HypergraphConv (<a href="https://github.com/mlx-graphs/mlx-graphs/pull/241">#241</a>)</li>
+<li>feat(nn): add HypergraphConv by <a href="https://github.com/vinayhpandya">@vinayhpandya</a> in <a href="https://github.com/mlx-graphs/mlx-graphs/pull/241">#241</a></li>
+<li>feat(data): add HyperGraphData with correct batching by <a href="https://github.com/vinayhpandya">@vinayhpandya</a> in <a href="https://github.com/mlx-graphs/mlx-graphs/pull/242">#242</a></li>
+<li>docs: add a contributors section to the README and shorten it by <a href="https://github.com/TristanBilot">@TristanBilot</a> in <a href="https://github.com/mlx-graphs/mlx-graphs/pull/232">#232</a></li>
+<li>feat(explain): add PGExplainer by <a href="https://github.com/vinayhpandya">@vinayhpandya</a> in <a href="https://github.com/mlx-graphs/mlx-graphs/pull/240">#240</a></li>
+<li>test(explain): make the PGExplainer BA-Shapes test robust to collapsed runs by <a href="https://github.com/TristanBilot">@TristanBilot</a> in <a href="https://github.com/mlx-graphs/mlx-graphs/pull/243">#243</a></li>
 </ul>
-<p><strong>Documentation</strong></p>
-<ul>
-<li>add a contributors section to the README and shorten it (<a href="https://github.com/mlx-graphs/mlx-graphs/pull/232">#232</a>)</li>
-</ul>
-<p><strong>Other</strong></p>
-<ul>
-<li><strong>test(explain):</strong> make the PGExplainer BA-Shapes test robust to collapsed runs (<a href="https://github.com/mlx-graphs/mlx-graphs/pull/243">#243</a>)</li>
-</ul>
+<p><strong>Full Changelog</strong>: <a href="https://github.com/mlx-graphs/mlx-graphs/compare/v0.7.0...v0.8.0">v0.7.0...v0.8.0</a></p>
 <h2 id="v0-7-0">0.7.0<a class="headerlink" href="#v0-7-0" title="Permanent link">&para;</a></h2>
 <p class="mg-release-meta">2026-11-27 &middot; <a href="https://github.com/mlx-graphs/mlx-graphs/releases/tag/v0.7.0">GitHub release</a> &middot; <a href="https://github.com/mlx-graphs/mlx-graphs/compare/v0.6.1...v0.7.0">Full diff</a> &middot; <a href="https://pypi.org/project/mlx-graphs/0.7.0/">PyPI</a></p>
 <!-- source: github-release v0.7.0 -->
@@ -20344,7 +20439,7 @@ than 2^31 - 1 nodes or edges.</p>
 <h3 id="mlx-graphs-010-faster-message-passing-pyg-parity-layers-and-models-pyg-benchmarks">mlx-graphs 0.1.0: faster message passing, PyG-parity layers and models, PyG benchmarks<a class="headerlink" href="#mlx-graphs-010-faster-message-passing-pyg-parity-layers-and-models-pyg-benchmarks" title="Permanent link">&para;</a></h3>
 <p>On an M5 Pro, mlx-graphs now trains GNNs <strong>5.6× faster than PyTorch Geometric on MPS and 5.8× faster than on CPU, with the same accuracy</strong> (median of 35 training benchmarks on 12 datasets, up to 58×). Compared with 0.0.11 (current <code>main</code>), a single layer is 1.5–2.7× faster on large graphs.</p>
 <p><a class="glightbox" data-type="image" href="https://raw.githubusercontent.com/mlx-graphs/mlx-graphs/perf-and-features/benchmarks/pyg_comparison/results/Apple_M5_Pro/0.1.0-c5f1246/figures/headline_light.png"><img alt="mlx-graphs vs PyG" src="https://raw.githubusercontent.com/mlx-graphs/mlx-graphs/perf-and-features/benchmarks/pyg_comparison/results/Apple_M5_Pro/0.1.0-c5f1246/figures/headline_light.png" /></a></p>
-<h4 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h4>
+<h4 id="performance_1">Performance<a class="headerlink" href="#performance_1" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Fused message passing</strong>: layers whose message is a weighted sum of neighbour features aggregate with one sparse × dense matmul on the GPU (<code>mlx-cluster</code> kernels) instead of gather-scatter, so the <code>[num_edges, features]</code> message array is never built. This includes GAT/GATv2 (one SpMM per head). <code>format="auto"</code> switches from COO to the faster CSR kernel when the conversion pays off; it can be turned off globally or per block of code.</li>
 <li><strong>Cached GCN normalization</strong> for GCN, SGConv, APPNP, TAGConv and ChebConv on a fixed graph.</li>
