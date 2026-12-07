@@ -1,0 +1,69 @@
+{
+  "system": {
+    "platform": "macOS-26.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "mlx": "0.32.4",
+    "mlx_device": "Device(gpu, 0)",
+    "igraph": "1.0.0"
+  },
+  "args": {
+    "graphs": [
+      "sbm-1m"
+    ],
+    "edge_file": [],
+    "methods": [
+      "mlx-sort",
+      "mlx-metal",
+      "igraph-louvain",
+      "igraph-leiden"
+    ],
+    "device": null,
+    "hub_threshold": 256,
+    "repeats": 1,
+    "warmup": 1,
+    "seed": 0,
+    "out": "louvain_1m.json"
+  },
+  "results": [
+    {
+      "graph": "sbm-1m",
+      "nodes": 1000000,
+      "edges": 12385542,
+      "method": "mlx-sort",
+      "time_s": 80.77743737501442,
+      "modularity": 0.7976776440919305,
+      "communities": 996,
+      "sweeps": 116
+    },
+    {
+      "graph": "sbm-1m",
+      "nodes": 1000000,
+      "edges": 12385542,
+      "method": "mlx-metal",
+      "time_s": 25.496783040987793,
+      "modularity": 0.7976776440919305,
+      "communities": 996,
+      "sweeps": 116
+    },
+    {
+      "graph": "sbm-1m",
+      "nodes": 1000000,
+      "edges": 12385542,
+      "method": "igraph-louvain",
+      "time_s": 32.844800291990396,
+      "modularity": 0.7976810231811019,
+      "communities": 999,
+      "sweeps": null
+    },
+    {
+      "graph": "sbm-1m",
+      "nodes": 1000000,
+      "edges": 12385542,
+      "method": "igraph-leiden",
+      "time_s": 15.101786042010644,
+      "modularity": 0.7976821364672582,
+      "communities": 1000,
+      "sweeps": null
+    }
+  ]
+}

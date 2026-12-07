@@ -13,6 +13,20 @@ Changelog
 Unreleased
 ----------
 
+Community detection
+~~~~~~~~~~~~~~~~~~~
+
+- **Louvain**: ``mlx_graphs.algorithms.community.louvain`` finds communities
+  by modularity maximization, with all levels on the GPU. Local moving runs
+  as custom Metal kernels (one SIMD group per node, one threadgroup with an
+  on-chip hash table per high-degree node) with a plain-MLX fallback on other
+  devices; sums over groups run on sorted ranges instead of contended
+  atomics. Communities in disconnected pieces are split at the end. On
+  ogbn-arxiv it matches or beats igraph's Louvain in modularity, about 2×
+  faster (``benchmarks/community``).
+- ``mlx_graphs.algorithms.community.modularity`` scores any partition (same
+  value as ``igraph.Graph.modularity``).
+
 Large graphs
 ~~~~~~~~~~~~
 
