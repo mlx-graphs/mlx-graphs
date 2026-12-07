@@ -142,8 +142,10 @@ class _NormCache:
     Recomputing the normalization at every layer and every epoch is wasted
     work in full-batch training, and returning the same arrays each time also
     lets fused message passing reuse its CSR conversion. Only graphs without
-    edge weights are cached. The cache keeps a reference to each edge_index,
-    so its ``id`` cannot be reused by another array while the entry is alive.
+    edge weights are cached, and for the attention layers only the self-looped
+    structure (not the edge features). The cache keeps a reference to each
+    edge_index, so its ``id`` cannot be reused by another array while the
+    entry is alive.
     """
 
     def __init__(self, maxsize: int = 8):
@@ -180,9 +182,10 @@ def clear_norm_cache() -> None:
     """Drops the cached graph normalizations.
 
     Layers such as :class:`~mlx_graphs.nn.GCNConv` cache the normalization of
-    a graph without edge weights, and reuse it as long as the same
-    ``edge_index`` array is passed. Call this after modifying an
-    ``edge_index`` in place.
+    a graph without edge weights, and :class:`~mlx_graphs.nn.GATConv` and
+    :class:`~mlx_graphs.nn.GATv2Conv` cache its self-looped edge index. Both
+    are reused as long as the same ``edge_index`` array is passed. Call this
+    after modifying an ``edge_index`` in place.
     """
     _norm_cache.clear()
 
@@ -210,6 +213,16 @@ SelfLoopFillValue = Union[
 ]
 
 
+def _attention_loop_structure(
+    edge_index: mx.array, num_nodes: int
+) -> Tuple[mx.array, mx.array]:
+    """The self-looped edge index and the mask of the input self-loops."""
+    is_loop = edge_index[0] == edge_index[1]
+    new_edge_index = _append_self_loops(edge_index, num_nodes)
+    removed = mx.concatenate([is_loop, mx.zeros((num_nodes,), dtype=mx.bool_)])
+    return new_edge_index, removed
+
+
 def attention_self_loops(
     edge_index: mx.array,
     num_nodes: int,
@@ -223,6 +236,12 @@ def attention_self_loops(
     are kept in place (the number of edges cannot depend on the data), and
     the returned mask flags them: the caller excludes them from the attention
     softmax, which gives the same result as removing them.
+
+    The self-looped edge index and the mask depend only on ``edge_index`` and
+    ``num_nodes``, so they are cached per ``edge_index`` array (see
+    :func:`clear_norm_cache`): the same input array gives back the same
+    output array, which lets fused message passing reuse its CSR conversion.
+    The self-loop edge features are computed on every call.
 
     Args:
         edge_index: Graph connectivity of shape `[2, num_edges]`.
@@ -240,14 +259,17 @@ def attention_self_loops(
         features of the same length (or ``None``), and a boolean mask of
         shape `[num_edges + num_nodes]`, ``True`` for the input self-loops.
     """
-    row, col = edge_index[0], edge_index[1]
-    is_loop = row == col
-    loop = mx.arange(num_nodes, dtype=edge_index.dtype)
-    new_edge_index = mx.concatenate([edge_index, mx.stack([loop, loop])], axis=1)
-    removed = mx.concatenate([is_loop, mx.zeros((num_nodes,), dtype=mx.bool_)])
+    new_edge_index, removed = _norm_cache.get(
+        edge_index,
+        ("attention_loops", num_nodes),
+        lambda: _attention_loop_structure(edge_index, num_nodes),
+    )
 
     if edge_features is None:
         return new_edge_index, None, removed
+
+    col = edge_index[1]
+    is_loop = removed[: edge_index.shape[1]]
 
     loop_shape = (num_nodes, *edge_features.shape[1:])
     if not isinstance(fill_value, str):
