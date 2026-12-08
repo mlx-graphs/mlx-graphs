@@ -398,6 +398,22 @@ with gnn.gatv2_score_kernel_mode("metal"):
 already cached (e.g. smaller graphs with `add_self_loops=True`, which builds a
 new `edge_index` on every call), that adds a sort of the edges per call.
 
+**Fused attention (experimental, opt-in).** `set_gatv2_attention_kernel("fused")`
+makes `GATv2Conv` compute the scores, their softmax and the weighted sum in a
+single kernel, `mlx_cluster.gatv2_attention`: the per-edge scores and weights
+are never written to memory and each neighbour's features are read once. Its
+backward pass runs in two passes over the CSR and its transpose, without
+atomics. It applies on the Metal GPU with fused message passing (CSR or auto
+format), without edge features and without active attention dropout; other
+calls use the default path. It needs an `mlx-cluster` with `gatv2_attention`.
+
+```python
+gnn.set_gatv2_attention_kernel("fused")  # "default" turns it off
+
+with gnn.gatv2_attention_kernel_mode("fused"):
+    loss, grads = loss_and_grad(model, edge_index, x)
+```
+
 <!-- api mlx_graphs.nn -->
 fused_message_passing
 set_fused_message_passing
@@ -405,6 +421,8 @@ fused_message_passing_mode
 is_fused_message_passing_enabled
 set_gatv2_score_kernel
 gatv2_score_kernel_mode
+set_gatv2_attention_kernel
+gatv2_attention_kernel_mode
 clear_csr_cache
 gcn_norm
 clear_norm_cache

@@ -46,6 +46,17 @@ Performance
   ``set_gatv2_score_kernel`` / ``gatv2_score_kernel_mode`` force either
   kernel. ``benchmarks/kernels/gatv2_scores.py`` compares the kernels, on
   real graphs too (``--datasets``).
+- Experimental, opt-in: ``set_gatv2_attention_kernel("fused")`` /
+  ``gatv2_attention_kernel_mode("fused")`` make ``GATv2Conv`` compute its
+  scores, softmax and weighted sum in one kernel
+  (``mlx_cluster.gatv2_attention``, needs an mlx-cluster that has it), with
+  a backward pass without atomics. On an M1, the whole layer was 1.9-2.4x
+  faster forward and 1.4-3.9x faster forward + backward on ogbn-arxiv,
+  coauthor-physics and amazon-computers, with less memory; ogbn-arxiv
+  training epochs were 1.20x faster at the same accuracy. Not used with
+  edge features or active attention dropout.
+  ``benchmarks/kernels/attention_breakdown.py`` times each piece of the
+  layer.
 
 Features
 ~~~~~~~~

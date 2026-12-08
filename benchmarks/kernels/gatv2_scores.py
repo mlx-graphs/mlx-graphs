@@ -1,6 +1,8 @@
 """Compare GATv2's edge-score paths: the gather reference, mlx-graphs' in-tree
 Metal kernel (atomic backward pass) and mlx-cluster's ``gatv2_scores`` (CSR
-backward pass, no atomics)."""
+backward pass, no atomics). The opt-in ``fused`` path runs GATv2Conv with
+``set_gatv2_attention_kernel("fused")``: mlx-cluster's ``gatv2_attention``
+computes scores, softmax and weighted sum in one kernel."""
 
 import argparse
 import json
@@ -14,8 +16,9 @@ from benchmarks.common import peak_footprint_gb, run_worker, system_info
 from benchmarks.versions import library_info
 from benchmarks.workloads import run_graph, run_layer, run_node
 
-PATHS = ("reference", "metal", "mlx-cluster", "auto")
-# "auto" (GATv2Conv's default choice between the two kernels) is opt-in
+PATHS = ("reference", "metal", "mlx-cluster", "auto", "fused")
+# "auto" (GATv2Conv's default choice between the two kernels) and "fused"
+# (the fused attention kernel) are opt-in
 DEFAULT_PATHS = ("reference", "metal", "mlx-cluster")
 
 
@@ -100,8 +103,20 @@ def measure(score_path, config):
             score_path, "auto"
         )
     )
+    if score_path == "fused":
+        gatv2_conv.set_gatv2_attention_kernel("fused")
     if score_path == "reference":
         gatv2_conv.gatv2_edge_scores = _reference_scores
+    fused_calls = 0
+    if gatv2_conv.HAS_GATV2_ATTENTION:
+        fused_attention = gatv2_conv._mlx_cluster_gatv2_attention
+
+        def counted_fused_attention(*args, **kwargs):
+            nonlocal fused_calls
+            fused_calls += 1
+            return fused_attention(*args, **kwargs)
+
+        gatv2_conv._mlx_cluster_gatv2_attention = counted_fused_attention
     cluster_calls = 0
     if gatv2_conv.HAS_GATV2_SCORES:
         mlx_cluster_scores = gatv2_conv._mlx_cluster_gatv2_scores
@@ -128,15 +143,20 @@ def measure(score_path, config):
         "metal": (True, False),
         "mlx-cluster": (False, True),
     }
-    if score_path in expected and ran != expected[score_path]:
+    if score_path in expected and (ran != expected[score_path] or fused_calls):
         raise RuntimeError(f"GATv2 {score_path} score path did not run as selected")
+    if score_path == "fused" and not fused_calls:
+        raise RuntimeError("GATv2 fused attention did not run")
     record = {
         **vars(args),
         **result,
         "score_path": score_path,
         "metal_score_calls": metal_calls,
         "mlx_cluster_score_calls": cluster_calls,
-        "kernel_ran": "mlx-cluster"
+        "fused_attention_calls": fused_calls,
+        "kernel_ran": "fused"
+        if fused_calls
+        else "mlx-cluster"
         if cluster_calls
         else "metal"
         if metal_calls
@@ -199,6 +219,12 @@ def main():
         parser.error("--large requires the layer task")
     if "reference" not in args.paths:
         parser.error("--paths must include reference, the baseline")
+    if "fused" in args.paths:
+        from mlx_graphs.nn.conv import gatv2_conv
+
+        if not gatv2_conv.HAS_GATV2_ATTENTION:
+            print("mlx-cluster has no gatv2_attention: skipping the fused path")
+            args.paths = [path for path in args.paths if path != "fused"]
     if "mlx-cluster" in args.paths:
         try:
             from mlx_cluster import gatv2_scores  # noqa: F401
