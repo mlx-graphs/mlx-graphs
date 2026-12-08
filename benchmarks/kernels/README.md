@@ -15,6 +15,23 @@ Both runs use the same initialized parameters and prepare CSR during warm-up.
 uv run --python 3.13 python -m benchmarks.kernels.csr_softmax_spmm --large
 ```
 
+## GATv2 attention breakdown
+
+Times each piece of a GATv2 layer on its own (projections, the score kernels,
+the softmax and weighted sum, a plain SpMM "floor"), the whole layer with and
+without the fused attention kernel (`set_gatv2_attention_kernel("fused")`),
+and `mlx_cluster.gatv2_attention` itself, forward and forward + backward. The
+summary says how much of the time between today's attention and the floor the
+fused kernel removes.
+
+```bash
+uv run --python 3.13 python -m benchmarks.kernels.attention_breakdown --large
+# real graphs (their edges, random 128-d features), with PyG on MPS
+uv run --python 3.13 --extra test python -m benchmarks.kernels.attention_breakdown \
+  --datasets ogbn-arxiv coauthor-physics amazon-computers \
+  --pieces layer layer_attention layer_pyg_mps
+```
+
 ## GATv2 edge scores
 
 On an Apple Silicon Mac, run the 100k-edge layer comparison from the repo root.
