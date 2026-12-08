@@ -17,6 +17,7 @@ from mlx_graphs.nn.message_passing import (
 )
 
 GATv2ScoreKernel = Literal["auto", "metal", "mlx_cluster"]
+GATv2AttentionKernel = Literal["default", "fused"]
 
 # mlx_cluster.gatv2_scores computes the attention logits with a backward pass
 # that sums each node's edges on the CSR (no atomics); older mlx-cluster
@@ -30,6 +31,18 @@ if HAS_FUSED_KERNELS:
     except ImportError:
         pass
 
+# mlx_cluster.gatv2_attention computes the scores, their softmax and the
+# weighted sum in one kernel (and the gradients in two passes); older
+# mlx-cluster versions don't have it.
+HAS_GATV2_ATTENTION = False
+if HAS_FUSED_KERNELS:
+    try:
+        from mlx_cluster import gatv2_attention as _mlx_cluster_gatv2_attention
+
+        HAS_GATV2_ATTENTION = True
+    except ImportError:
+        pass
+
 # In "auto" mode, graphs with at least this many edges use
 # mlx_cluster.gatv2_scores. It is the size at which fused message passing
 # (format="auto") converts a graph to CSR on first use, so the CSR that
@@ -38,6 +51,7 @@ if HAS_FUSED_KERNELS:
 _MLX_CLUSTER_MIN_EDGES = _AUTO_CSR_MIN_EDGES
 
 _score_kernel: GATv2ScoreKernel = "auto"
+_attention_kernel: GATv2AttentionKernel = "default"
 
 
 def set_gatv2_score_kernel(kernel: GATv2ScoreKernel) -> None:
@@ -87,6 +101,50 @@ def gatv2_score_kernel_mode(kernel: GATv2ScoreKernel):
         yield
     finally:
         _score_kernel = previous
+
+
+def set_gatv2_attention_kernel(kernel: GATv2AttentionKernel) -> None:
+    """Chooses how :class:`GATv2Conv` computes its attention (experimental).
+
+    - ``"default"``: the attention scores (see :func:`set_gatv2_score_kernel`),
+      then the softmax and the weighted sum of message passing.
+    - ``"fused"``: ``mlx_cluster.gatv2_attention``, which computes the
+      scores, their softmax and the weighted sum in one GPU kernel, without
+      writing the per-edge scores or weights, and the gradients in two passes
+      without atomics. It is used where it applies: on the Metal GPU, with
+      fused message passing in CSR or auto format, without edge features and
+      without active attention dropout. Other calls use ``"default"``.
+
+    Args:
+        kernel: ``"default"`` or ``"fused"``.
+    """
+    global _attention_kernel
+    if kernel not in get_args(GATv2AttentionKernel):
+        raise ValueError(f"kernel must be 'default' or 'fused', got {kernel!r}")
+    if kernel == "fused" and not HAS_GATV2_ATTENTION:
+        raise ValueError(
+            "kernel='fused' needs an mlx-cluster with gatv2_attention "
+            "(macOS only); install a recent mlx-cluster."
+        )
+    _attention_kernel = kernel
+
+
+@contextmanager
+def gatv2_attention_kernel_mode(kernel: GATv2AttentionKernel):
+    """Context manager version of :func:`set_gatv2_attention_kernel`.
+
+    .. code-block:: python
+
+        with gatv2_attention_kernel_mode("fused"):
+            loss, grads = loss_and_grad(model, edge_index, x)
+    """
+    global _attention_kernel
+    previous = _attention_kernel
+    set_gatv2_attention_kernel(kernel)
+    try:
+        yield
+    finally:
+        _attention_kernel = previous
 
 
 def _on_metal() -> bool:
@@ -243,6 +301,22 @@ class GATv2Conv(MessagePassing):
             if edge_features is not None
             else None
         )
+        fused_csr = self._fused_attention_csr(
+            edge_index, src_feats, dst_feats, edge_feats
+        )
+        if fused_csr is not None:
+            # scores, softmax and weighted sum in one kernel (input self-loops
+            # left out of the softmax, as the -inf scores below do)
+            node_features = _mlx_cluster_gatv2_attention(
+                dst_feats,
+                src_feats,
+                self.att,
+                self.negative_slope,
+                csr=fused_csr,
+                skip=removed_loops if self._add_self_loops else None,
+            )
+            return self._combine_heads(node_features)
+
         # Tie the Metal score paths to the existing fused message-passing mode.
         if self._can_fuse(edge_index, src_feats, None, None):
             csr = self._mlx_cluster_csr(
@@ -285,7 +359,10 @@ class GATv2Conv(MessagePassing):
             node_features=(src_feats, dst_feats),
             dropout=self.dropout if "dropout" in self else None,
         )
+        return self._combine_heads(node_features)
 
+    def _combine_heads(self, node_features: mx.array) -> mx.array:
+        """[nodes, heads, channels] -> concatenated or averaged heads, + bias."""
         if self.concat:
             node_features = node_features.reshape(
                 -1, self.heads * self.out_features_dim
@@ -297,6 +374,34 @@ class GATv2Conv(MessagePassing):
             node_features = node_features + self.bias
 
         return node_features
+
+    def _fused_attention_csr(
+        self,
+        edge_index: mx.array,
+        src_feats: mx.array,
+        dst_feats: mx.array,
+        edge_feats: Optional[mx.array],
+    ):
+        """The CSR for ``mlx_cluster.gatv2_attention``, or ``None`` where it
+        does not apply (see :func:`set_gatv2_attention_kernel`)."""
+        if (
+            _attention_kernel != "fused"
+            or not HAS_GATV2_ATTENTION
+            or edge_feats is not None
+            or self.aggr != "add"
+            or ("dropout" in self and self.dropout.training)
+            or not _on_metal()
+            or not self._can_fuse(edge_index, src_feats, None, None)
+        ):
+            return None
+        fmt = _message_passing._fused_format_override or self._fused_format
+        if fmt == "coo":
+            return None
+        # None while tracing (mx.compile): the default path then runs
+        csr = _csr_cache.get(edge_index, dst_feats.shape[0], src_feats.shape[0])
+        if csr is None or getattr(csr, "transpose", None) is None:
+            return None
+        return csr
 
     def _mlx_cluster_csr(
         self,
