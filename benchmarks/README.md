@@ -12,6 +12,8 @@ They're divided in
   torch_cluster scripts need `pip install dgl torch_cluster`, which are not
   part of the `benchmarks` extra anymore.
 - spmm: fused (SpMM) message passing against gather-scatter
+- [community](community/README.md): Louvain community detection against
+  igraph (speed and modularity), and a per-step profiler
 - profiling: useful to profile operations
 
 `run_capped.py` runs any command under a hard memory cap
