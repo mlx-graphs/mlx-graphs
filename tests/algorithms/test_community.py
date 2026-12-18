@@ -53,6 +53,25 @@ def test_modularity_ignores_self_loops_and_arbitrary_labels():
     )
 
 
+def test_modularity_rejects_out_of_range_communities():
+    with pytest.raises(ValueError, match="community ids"):
+        modularity(TWO_TRIANGLES, mx.array([0, 0, 0, 6, 6, 6]))
+    with pytest.raises(ValueError, match="community ids"):
+        modularity(TWO_TRIANGLES, mx.array([-1, -1, -1, 5, 5, 5]))
+    with pytest.raises(ValueError, match="entries"):
+        modularity(TWO_TRIANGLES, mx.array([0, 0, 0, 1]), num_nodes=6)
+
+
+@pytest.mark.parametrize("backend", ["sort", "metal"])
+def test_louvain_rejects_out_of_range_edge_index(backend):
+    if backend == "metal" and not mx.metal.is_available():
+        pytest.skip("needs Metal")
+    with pytest.raises(ValueError, match="outside"):
+        louvain(TWO_TRIANGLES, num_nodes=4, backend=backend)
+    with pytest.raises(ValueError, match="outside"):
+        louvain(mx.array([[0, 1, -1], [1, 2, 0]]), num_nodes=3, backend=backend)
+
+
 def test_modularity_weighted():
     # heavier bridge lowers the modularity of the two-triangle split
     w = mx.array([1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 1.0])

@@ -48,6 +48,17 @@ def modularity(
     if num_nodes is None:
         num_nodes = comm.shape[0]
     lv = _prepare(edge_index, edge_weight, num_nodes)
+    if comm.shape[0] != lv.n:
+        raise ValueError(
+            f"communities has {comm.shape[0]} entries, expected one per node "
+            f"({lv.n})"
+        )
+    if comm.size:
+        lo, hi = mx.stack([comm.min(), comm.max()]).tolist()
+        if lo < 0 or hi >= lv.n:
+            raise ValueError(
+                f"community ids must be in [0, {lv.n}), found [{lo}, {hi}]"
+            )
     two_m = float(lv.k.sum().item())
     if two_m == 0:
         return 0.0

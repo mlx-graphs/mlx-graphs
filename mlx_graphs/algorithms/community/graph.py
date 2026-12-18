@@ -87,9 +87,21 @@ def _prepare(
 ) -> _Level:
     if edge_index.ndim != 2 or edge_index.shape[0] != 2:
         raise ValueError("edge_index must have shape [2, num_edges]")
+    # one host sync for both bounds; ids outside [0, n) would decode to wrong
+    # edges (keys // n, keys % n) and index past the per-node buffers
+    lo, hi = (
+        mx.stack([edge_index.min(), edge_index.max()]).tolist()
+        if edge_index.size
+        else (0, -1)
+    )
     if num_nodes is None:
-        num_nodes = int(edge_index.max().item()) + 1 if edge_index.size else 0
+        num_nodes = hi + 1
     n = int(num_nodes)
+    if lo < 0 or hi >= n:
+        raise ValueError(
+            f"edge_index has node ids in [{lo}, {hi}], outside [0, {n}) "
+            f"(num_nodes={n})"
+        )
     u = edge_index[0].astype(mx.int64)
     v = edge_index[1].astype(mx.int64)
     if edge_weight is None:
