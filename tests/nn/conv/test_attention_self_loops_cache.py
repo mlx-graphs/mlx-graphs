@@ -13,9 +13,10 @@ from mlx_graphs.nn.conv._norm import attention_self_loops, clear_norm_cache
 LAYERS = [GATConv, GATv2Conv]
 
 # Value comparisons: on the GPU, scatter sums use atomics, so the order of
-# the additions (and the last float32 bits) changes from run to run. The
-# cached structure itself is compared exactly.
-TOL = {"rtol": 1e-5, "atol": 1e-5}
+# the additions changes from run to run. Two uncached runs of these layers
+# differ by up to ~1.5e-4 in their gradients, so the tolerance leaves room
+# for that. The cached structure itself is compared exactly.
+TOL = {"rtol": 1e-3, "atol": 1e-3}
 
 
 def _graph(num_nodes=30, num_edges=120, seed=0, with_loops=True):
