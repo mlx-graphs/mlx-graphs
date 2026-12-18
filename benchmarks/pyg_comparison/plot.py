@@ -39,6 +39,7 @@ LAYER_NAMES = {
     "gat": "GAT",
     "gatv2": "GATv2",
     "transformer": "Transformer",
+    "hypergraph": "HypergraphConv",
 }
 DATASET_NAMES = {
     "cora": "Cora",
@@ -49,7 +50,46 @@ DATASET_NAMES = {
     "coauthor-cs": "Coauthor CS",
     "coauthor-physics": "Coauthor Physics",
     "ogbn-arxiv": "ogbn-arxiv",
+    "cocitation-cora": "Cora (co-citation)",
+    "cocitation-citeseer": "CiteSeer (co-citation)",
+    "cocitation-pubmed": "PubMed (co-citation)",
+    "coauthorship-cora": "Cora (co-authorship)",
+    "coauthorship-dblp": "DBLP (co-authorship)",
 }
+TRAINING_TASKS = ("node", "graph", "hypergraph")
+
+
+def selection_text(task):
+    """How the reported test accuracy of a training task is selected."""
+    if task == "hypergraph":
+        return "at the last epoch (no validation set)"
+    if task == "node":
+        return "at the epoch with the best validation accuracy"
+    return "at the epoch with the best validation accuracy (80/10/10 split)"
+
+
+def task_noun(task):
+    return {"node": "node", "graph": "graph", "hypergraph": "hypergraph node"}[task]
+
+
+def label_margin(fig, rows, minimum, fontsize=None):
+    """Left margin (figure fraction) that fits the widest row label, as
+    rendered in the figure's font (``fontsize``: the y tick labels' by
+    default). Figures whose labels fit keep ``minimum``."""
+    from matplotlib.font_manager import FontProperties
+
+    size = FontProperties(
+        size=fontsize or plt.rcParams["ytick.labelsize"]
+    ).get_size_in_points()
+    renderer = fig.canvas.get_renderer()
+    widest = 0.0
+    for row in rows:
+        text = fig.text(0, 0, str(row), fontsize=size)
+        widest = max(widest, text.get_window_extent(renderer).width / fig.dpi)
+        text.remove()
+    # plus the tick padding and a small gap to the figure's edge, in inches
+    return max(minimum, (widest + 0.08) / fig.get_figwidth())
+
 
 # Reference palette (categorical slots 1-3, validated all-pairs in both modes)
 # and chart chrome, light and dark.
@@ -88,7 +128,11 @@ def load(results_dir):
     with open(os.path.join(results_dir, "results.jsonl")) as f:
         for line in f:
             if line.strip():
-                records.append(json.loads(line))
+                record = json.loads(line)
+                # configurations the measured version cannot run (e.g.
+                # hypergraphs before HypergraphConv) are not drawn
+                if not record.get("status", "ok").startswith("unsupported"):
+                    records.append(record)
     with open(os.path.join(results_dir, "system.json")) as f:
         system = json.load(f)
     return records, system
@@ -346,6 +390,8 @@ def failure_reason(record):
         return "out of memory"
     if status.startswith("timeout"):
         return "timed out"
+    if status.startswith("unsupported"):
+        return "not in this version"
     return "failed"
 
 
@@ -370,8 +416,9 @@ def fig_layers(records, system, theme, out):
     hi = 10 ** __import__("math").ceil(__import__("math").log10(max(all_times)))
 
     fig, axes = plt.subplots(
-        1, len(graphs), figsize=(3.4 * len(graphs), 4.2), sharey=True
+        1, len(graphs), figsize=(3.4 * len(graphs), 4.2), sharey=True, squeeze=False
     )
+    axes = axes[0]
     top = header(
         fig,
         theme,
@@ -379,7 +426,13 @@ def fig_layers(records, system, theme, out):
         "128 features in and out, 4 heads for the attention layers. Lower is better.",
         system,
     )
-    fig.subplots_adjust(left=0.08, right=0.985, top=top, bottom=0.55 / 4.2, wspace=0.08)
+    fig.subplots_adjust(
+        left=label_margin(fig, rows, 0.08),
+        right=0.985,
+        top=top,
+        bottom=0.55 / 4.2,
+        wspace=0.08,
+    )
     for ax, (n, e) in zip(axes, graphs):
         values, failed = defaultdict(dict), defaultdict(dict)
         for layer, row in zip(layers, rows):
@@ -417,8 +470,13 @@ def fig_layer_speedup(records, system, theme, out):
 
     height = 5.0
     fig, axes = plt.subplots(
-        1, len(graphs), figsize=(3.4 * len(graphs), height), sharey=True
+        1,
+        len(graphs),
+        figsize=(3.4 * len(graphs), height),
+        sharey=True,
+        squeeze=False,
     )
+    axes = axes[0]
     top = header(
         fig,
         theme,
@@ -428,7 +486,11 @@ def fig_layer_speedup(records, system, theme, out):
         system,
     )
     fig.subplots_adjust(
-        left=0.08, right=0.985, top=top, bottom=0.55 / height, wspace=0.08
+        left=label_margin(fig, [LAYER_NAMES[layer] for layer in layers], 0.08),
+        right=0.985,
+        top=top,
+        bottom=0.55 / height,
+        wspace=0.08,
     )
     bar_px, gap_px = 7, 2
     for ax, (n, e) in zip(axes, graphs):
@@ -500,6 +562,7 @@ def headline_numbers(records):
     for task, label in (
         ("node", "Node\nclassification"),
         ("graph", "Graph\nclassification"),
+        ("hypergraph", "Hypergraphs"),
     ):
         data = index(records, task, "dataset", "model")
         if not data:
@@ -627,7 +690,12 @@ def fig_memory(records, system, theme, out):
         "includes ~1.4 GB of PyTorch MPS runtime overhead.",
         system,
     )
-    fig.subplots_adjust(left=0.15, right=0.97, top=top, bottom=0.55 / 4.8)
+    fig.subplots_adjust(
+        left=label_margin(fig, [LAYER_NAMES[layer] for layer in layers], 0.15),
+        right=0.97,
+        top=top,
+        bottom=0.55 / 4.8,
+    )
     ax.set_xlim(0, hi)
     ax.set_ylim(len(layers) - 0.5, -0.5)
     ax.set_yticks(range(len(layers)))
@@ -671,10 +739,7 @@ def fig_memory(records, system, theme, out):
 def fig_training(records, system, theme, out, task):
     data = index(records, task, "dataset", "model")
     models = [m for m in LAYER_NAMES if any(k[1] == m for k in data)]
-    datasets = list(dict.fromkeys(k[0] for k in data))
-    if task == "node":
-        order = list(DATASET_NAMES)
-        datasets.sort(key=lambda d: order.index(d) if d in order else len(order))
+    datasets = ordered_datasets(data, task)
     names = {d: DATASET_NAMES.get(d, d) for d in datasets}
     rows = [names[d] for d in datasets]
 
@@ -691,10 +756,18 @@ def fig_training(records, system, theme, out, task):
     fig, axes = plt.subplots(
         1,
         len(models),
-        figsize=(3.4 * len(models), 0.36 * len(rows) + 2.6),
+        figsize=(max(3.4 * len(models), 6.0), 0.36 * len(rows) + 2.6),
         sharey=True,
+        squeeze=False,
     )
-    if task == "node":
+    axes = axes[0]
+    if task == "hypergraph":
+        title = "Hypergraph node classification: time per training epoch"
+        subtitle = (
+            "2 HypergraphConv layers, 64 hidden units, Adam, the whole "
+            "hypergraph each step. Lower is better."
+        )
+    elif task == "node":
         title = "Full-batch node classification: time per training epoch"
         subtitle = (
             "2-layer models, 64 hidden units, Adam, the whole graph each step. "
@@ -708,7 +781,11 @@ def fig_training(records, system, theme, out, task):
         )
     top = header(fig, theme, title, subtitle, system)
     fig.subplots_adjust(
-        left=0.135, right=0.985, top=top, bottom=0.55 / fig.get_figheight(), wspace=0.08
+        left=label_margin(fig, rows, 0.135),
+        right=0.985,
+        top=top,
+        bottom=0.55 / fig.get_figheight(),
+        wspace=0.08,
     )
     for ax, model in zip(axes, models):
         values, failed = defaultdict(dict), defaultdict(dict)
@@ -737,7 +814,7 @@ def plural(n, word):
 
 def ordered_datasets(data, task):
     datasets = list(dict.fromkeys(k[0] for k in data))
-    if task == "node":
+    if task in ("node", "hypergraph"):
         order = list(DATASET_NAMES)
         datasets.sort(key=lambda d: order.index(d) if d in order else len(order))
     return datasets
@@ -756,9 +833,12 @@ def fig_convergence(records, system, theme, out, task):
 
     height = 1.3 * len(datasets) + 2.2
     fig, axes = plt.subplots(
-        len(datasets), len(models), figsize=(3.4 * len(models), height), squeeze=False
+        len(datasets),
+        len(models),
+        figsize=(max(3.4 * len(models), 6.0), height),
+        squeeze=False,
     )
-    noun = "node" if task == "node" else "graph"
+    noun = task_noun(task)
     top = header(
         fig,
         theme,
@@ -768,8 +848,10 @@ def fig_convergence(records, system, theme, out, task):
         system,
     )
     fig.subplots_adjust(
-        left=0.13, right=0.985, top=top, bottom=0.5 / height, wspace=0.18,
-        hspace=0.35,
+        left=label_margin(
+            fig, [DATASET_NAMES.get(d, d) for d in datasets], 0.13, 8.5
+        ),
+        right=0.985, top=top, bottom=0.5 / height, wspace=0.18, hspace=0.35,
     )  # fmt: skip
     for i, d in enumerate(datasets):
         for j, model in enumerate(models):
@@ -847,14 +929,15 @@ def fig_accuracy(records, system, theme, out, task):
 
     height = 0.36 * len(rows) + 2.6
     fig, axes = plt.subplots(
-        1, len(models), figsize=(3.4 * len(models), height), sharey=True
+        1,
+        len(models),
+        figsize=(max(3.4 * len(models), 6.0), height),
+        sharey=True,
+        squeeze=False,
     )
-    noun = "node" if task == "node" else "graph"
-    selection = (
-        "at the epoch with the best validation accuracy"
-        if task == "node"
-        else "at the epoch with the best validation accuracy (80/10/10 split)"
-    )
+    axes = axes[0]
+    noun = task_noun(task)
+    selection = selection_text(task)
     top = header(
         fig,
         theme,
@@ -864,7 +947,11 @@ def fig_accuracy(records, system, theme, out, task):
         system,
     )
     fig.subplots_adjust(
-        left=0.135, right=0.985, top=top, bottom=0.55 / height, wspace=0.08
+        left=label_margin(fig, rows, 0.135),
+        right=0.985,
+        top=top,
+        bottom=0.55 / height,
+        wspace=0.08,
     )
     for ax, model in zip(axes, models):
         ax.set_xlim(lo, hi)
@@ -1020,6 +1107,7 @@ def tables(records, system):
     for task, title in (
         ("node", "Full-batch node classification"),
         ("graph", "Graph classification"),
+        ("hypergraph", "Hypergraph node classification"),
     ):
         data = index(records, task, "dataset", "model")
         if not data:
@@ -1067,17 +1155,20 @@ def tables(records, system):
 
         if not any("final_train_loss" in r for _, _, v in rows for r in v.values()):
             continue
-        split = (
-            "the dataset's validation split"
-            if task == "node"
-            else "a random 80/10/10 train/validation/test split"
-        )
+        selection = {
+            "node": "at the epoch with the best validation accuracy on the "
+            "dataset's validation split",
+            "graph": "at the epoch with the best validation accuracy on a "
+            "random 80/10/10 train/validation/test split",
+            "hypergraph": "at the last epoch, on HyperGCN's train/test split "
+            "number `seed` (the splits have no validation set)",
+        }[task]
         lines += [
             f"### {title}: training quality",
             "",
             "Do the models train the same in both frameworks? Training loss at "
-            "every epoch, and test accuracy at the epoch with the best "
-            f"validation accuracy on {split}, mean ± standard deviation{over}. "
+            f"every epoch, and test accuracy {selection}, mean ± standard "
+            f"deviation{over}. "
             "Final loss is the mean training loss over the last 10 epochs.",
             "",
             *figure(
@@ -1198,7 +1289,7 @@ def docs_rst(records, system, fig_dir):
     sentence = headline_sentence(records)
     if sentence:
         lines += [sentence, ""]
-    if tasks & {"node", "graph"}:
+    if tasks & {"node", "graph", "hypergraph"}:
         lines += rst_figure(
             fig_dir,
             "headline",
@@ -1240,6 +1331,13 @@ def docs_rst(records, system, fig_dir):
             "3 layers + mean pooling, batches of 64 graphs, random 80/10/10 "
             "split. The time per epoch includes batching the graphs.",
         ),
+        (
+            "hypergraph",
+            "Hypergraph node classification",
+            "Full-batch training of 2 HypergraphConv layers (64 hidden units, "
+            "Adam, lr 0.01) on the HyperGCN co-citation and co-authorship "
+            "hypergraphs, with one self-loop hyperedge per node.",
+        ),
     ):
         if task not in tasks:
             continue
@@ -1259,7 +1357,13 @@ def docs_rst(records, system, fig_dir):
         lines += [
             "**Same training, same results.** The training loss of every "
             "framework at every epoch, overlaid, and the test accuracy "
-            "reached at the epoch with the best validation accuracy.",
+            "reached "
+            + (
+                selection_text(task)
+                if task == "hypergraph"
+                else "at the epoch with the best validation accuracy"
+            )
+            + ".",
             "",
             *rst_figure(
                 fig_dir,
@@ -1310,11 +1414,11 @@ def main():
                 theme,
                 os.path.join(fig_dir, f"layers_memory_{mode}.png"),
             )
-        if tasks & {"node", "graph"}:
+        if tasks & {"node", "graph", "hypergraph"}:
             fig_headline(
                 records, system, theme, os.path.join(fig_dir, f"headline_{mode}.png")
             )
-        for task in ("node", "graph"):
+        for task in TRAINING_TASKS:
             if task in tasks:
                 fig_training(
                     records,
