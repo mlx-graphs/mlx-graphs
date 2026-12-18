@@ -309,21 +309,30 @@ def test_ba_shapes_explanations_beat_random():
     g = ba_shapes(num_base_nodes=120, num_motifs=30, seed=0)
     labels = np.asarray(g.node_labels)
 
-    model = GCN(g.node_features.shape[1], 20, 4, layers=3)
-    optimizer = optim.Adam(learning_rate=0.01)
-
     def loss_fn(m):
         out = m(g.edge_index, g.node_features)
         return nn.losses.cross_entropy(out, g.node_labels, reduction="mean")
 
-    loss_and_grad = nn.value_and_grad(model, loss_fn)
-    for _ in range(1000):
-        _, grads = loss_and_grad(model)
-        optimizer.update(model, grads)
-        mx.eval(model.parameters(), optimizer.state)
-    pred = np.asarray(model(g.edge_index, g.node_features).argmax(-1))
-    # the explanations are only meaningful for a model that found the houses
-    assert (pred == labels).mean() > 0.9
+    def train_model(seed):
+        mx.random.seed(seed)
+        model = GCN(g.node_features.shape[1], 20, 4, layers=3)
+        optimizer = optim.Adam(learning_rate=0.01)
+        loss_and_grad = nn.value_and_grad(model, loss_fn)
+        for _ in range(1000):
+            _, grads = loss_and_grad(model)
+            optimizer.update(model, grads)
+            mx.eval(model.parameters(), optimizer.state)
+        pred = np.asarray(model(g.edge_index, g.node_features).argmax(-1))
+        return model, (pred == labels).mean()
+
+    # The explanations are only meaningful for a model that found the houses.
+    # The GPU sums with atomics, so training differs from run to run, and on
+    # CI it sometimes stalls below that (0.44 and 0.84 seen): try a few seeds.
+    for seed in range(3):
+        model, accuracy = train_model(seed)
+        if accuracy > 0.9:
+            break
+    assert accuracy > 0.9
 
     motif_nodes = np.nonzero(labels > 0)[0]
     np.random.default_rng(0).shuffle(motif_nodes)

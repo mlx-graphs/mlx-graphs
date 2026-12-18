@@ -394,9 +394,12 @@ with gnn.gatv2_score_kernel_mode("metal"):
     out = model(edge_index, x)
 ```
 
-`"mlx_cluster"` uses it on graphs of any size; on graphs whose CSR isn't
-already cached (e.g. smaller graphs with `add_self_loops=True`, which builds a
-new `edge_index` on every call), that adds a sort of the edges per call.
+`"mlx_cluster"` uses it on graphs of any size. It converts a graph to CSR
+on its first call and reuses the conversion while the same `edge_index` array
+is passed (with `add_self_loops=True`, the self-looped `edge_index` is cached
+per input array too, see [`clear_norm_cache()`][mlx_graphs.nn.clear_norm_cache]),
+so only graphs seen once, such as mini-batches, pay a sort of their edges per
+call.
 
 <!-- api mlx_graphs.nn -->
 fused_message_passing

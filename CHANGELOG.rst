@@ -46,6 +46,11 @@ Performance
   ``set_gatv2_score_kernel`` / ``gatv2_score_kernel_mode`` force either
   kernel. ``benchmarks/kernels/gatv2_scores.py`` compares the kernels, on
   real graphs too (``--datasets``).
+- ``GATConv`` and ``GATv2Conv`` with ``add_self_loops=True`` (the default)
+  reuse the self-looped edge index of a graph instead of building a new one
+  on every call, so fused message passing converts the graph to CSR once
+  instead of never (under 1M edges) or on every call (1M+ edges). Outputs
+  are unchanged; ``clear_norm_cache`` drops the cached graphs (#234).
 
 Features
 ~~~~~~~~
