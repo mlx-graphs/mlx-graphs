@@ -820,10 +820,14 @@ class MessagePassing(nn.Module):
         full gradient to each tied message, so the backward pass divides the
         gradient of each output by its number of ties first."""
         src, dst = edge_index[0], edge_index[1]
+        # The backward pass runs the kernel again, after this call returns: by
+        # then self.num_nodes may belong to a later propagate of the same layer
+        # (e.g. HypergraphConv's hyperedges -> nodes pass), so keep this one's.
+        num_rows = self.num_nodes
 
         def spmm(*primals):
             w = primals[1] if len(primals) > 1 else None
-            return self._fused_spmm(edge_index, primals[0], w)
+            return self._fused_spmm(edge_index, primals[0], w, num_rows=num_rows)
 
         def split_vjp(primals, cotangent, output):
             x = primals[0]
@@ -843,7 +847,7 @@ class MessagePassing(nn.Module):
 
             @mx.custom_function
             def extremum(x):
-                return self._fused_spmm(edge_index, x, None)
+                return self._fused_spmm(edge_index, x, None, num_rows=num_rows)
 
             @extremum.vjp
             def extremum_vjp(primals, cotangent, output):
@@ -854,7 +858,7 @@ class MessagePassing(nn.Module):
 
         @mx.custom_function
         def weighted_extremum(x, w):
-            return self._fused_spmm(edge_index, x, w)
+            return self._fused_spmm(edge_index, x, w, num_rows=num_rows)
 
         @weighted_extremum.vjp
         def weighted_extremum_vjp(primals, cotangent, output):
@@ -868,14 +872,18 @@ class MessagePassing(nn.Module):
         x: mx.array,
         weights: Optional[mx.array],
         reverse: bool = False,
+        num_rows: Optional[int] = None,
     ) -> mx.array:
         """The SpMM kernels, on source features ``x`` and optional weights
         (one per edge, flattened, or ``[num_edges, heads]``). With
         ``reverse``, messages go from ``edge_index[1]`` to ``edge_index[0]``
-        (see :meth:`propagate_reversed`)."""
+        (see :meth:`propagate_reversed`). ``num_rows`` is the number of output
+        rows (default: ``self.num_nodes``)."""
+        if num_rows is None:
+            num_rows = self.num_nodes
         reduce = "sum" if self.aggr == "add" else self.aggr  # mean / max / min
         num_edges = edge_index.shape[1]
-        out_shape = (self.num_nodes, *x.shape[1:])
+        out_shape = (num_rows, *x.shape[1:])
         per_head = weights is not None and weights.size != num_edges
 
         # The kernels work on [num_nodes, features]: with one weight per
@@ -894,10 +902,10 @@ class MessagePassing(nn.Module):
 
         if reverse:
             dst_idx, src_idx = edge_index[0], edge_index[1]
-            csr = self._fused_csr_reversed(edge_index, x.shape[0])
+            csr = self._fused_csr_reversed(edge_index, x.shape[0], num_rows)
         else:
             dst_idx, src_idx = edge_index[1], edge_index[0]
-            csr = self._fused_csr(edge_index, x.shape[0])
+            csr = self._fused_csr(edge_index, x.shape[0], num_rows)
         if csr is not None:
             if weights is not None:
                 weights = weights[csr.perm]
@@ -927,7 +935,7 @@ class MessagePassing(nn.Module):
                     None
                     if weights is None
                     else (weights[:, h] if per_head else weights),
-                    num_rows=self.num_nodes,
+                    num_rows=num_rows,
                     reduce=reduce,
                 )
                 for h in range(heads)
@@ -936,25 +944,35 @@ class MessagePassing(nn.Module):
         out = outs[0] if heads == 1 else mx.stack(outs, axis=1)
         return out.reshape(out_shape)
 
-    def _fused_csr(self, edge_index: mx.array, num_src_nodes: int):
-        """CSR form of the graph for the fused kernel, or ``None`` for COO."""
+    def _fused_csr(
+        self, edge_index: mx.array, num_src_nodes: int, num_rows: Optional[int] = None
+    ):
+        """CSR form of the graph for the fused kernel, or ``None`` for COO.
+        ``num_rows`` is the number of destination nodes (default:
+        ``self.num_nodes``)."""
+        if num_rows is None:
+            num_rows = self.num_nodes
         fmt = _fused_format_override or self._fused_format
         if fmt == "csr":
-            return _csr_cache.get(edge_index, self.num_nodes, num_src_nodes)
+            return _csr_cache.get(edge_index, num_rows, num_src_nodes)
         if fmt == "auto":
-            return _csr_cache.get_if_worth_it(edge_index, self.num_nodes, num_src_nodes)
+            return _csr_cache.get_if_worth_it(edge_index, num_rows, num_src_nodes)
         return None
 
-    def _fused_csr_reversed(self, edge_index: mx.array, num_src_nodes: int):
+    def _fused_csr_reversed(
+        self, edge_index: mx.array, num_src_nodes: int, num_rows: Optional[int] = None
+    ):
         """CSR of the reversed graph of ``edge_index`` (messages from
         ``edge_index[1]`` to ``edge_index[0]``), or ``None`` for COO. It is
         cached with ``edge_index`` itself, whose sources are this call's
         destinations and the other way round."""
+        if num_rows is None:
+            num_rows = self.num_nodes
         fmt = _fused_format_override or self._fused_format
         if fmt not in ("csr", "auto"):
             return None
         return _csr_cache.get_reversed(
-            edge_index, num_src_nodes, self.num_nodes, convert=fmt == "csr"
+            edge_index, num_src_nodes, num_rows, convert=fmt == "csr"
         )
 
     def message(

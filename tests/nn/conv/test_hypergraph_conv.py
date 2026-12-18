@@ -200,6 +200,27 @@ def test_hypergraph_conv_weights_only_normalize_nodes():
     assert_close(doubled, 0.5 * np.array(out), FUSED_TOL)
 
 
+@pytest.mark.skipif(not mp.HAS_FUSED_KERNELS, reason="mlx_cluster SpMM not installed")
+@pytest.mark.parametrize("fmt", ["coo", "csr", "auto"])
+@pytest.mark.parametrize("aggr", ["max", "min"])
+def test_hypergraph_conv_max_min_gradients(fmt, aggr):
+    """The two passes have different numbers of destination rows; the
+    backward of the first one used to take the size of the second."""
+    hyperedge_index, x, weights = make_hypergraph()
+    hyperedge_index, x = mx.array(hyperedge_index), mx.array(x)
+    layer = HypergraphConv(DIM, 6, aggr=aggr)
+
+    def loss_fn(features):
+        out = layer(hyperedge_index, features, mx.array(weights), NUM_HYPEREDGES)
+        return out.square().sum()
+
+    with fused_message_passing_mode(False):
+        reference = mx.grad(loss_fn)(x)
+    with fused_message_passing_mode(True, format=fmt):
+        for _ in range(5):  # "auto" switches to CSR after a few calls
+            assert_close(mx.grad(loss_fn)(x), reference, FUSED_TOL)
+
+
 def test_hypergraph_conv_invalid_inputs():
     layer = HypergraphConv(4, 3)
     x = mx.random.normal((4, 4))

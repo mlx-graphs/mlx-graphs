@@ -265,6 +265,55 @@ def test_max_min_gradient_of_duplicate_edges(count_fused, aggr, weights):
     np.testing.assert_allclose(np.array(reference[0]), np.array(expected), atol=1e-5)
 
 
+@pytest.mark.parametrize("fmt", ["coo", "csr", "auto"])
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("aggr", ["max", "min"])
+def test_max_min_gradient_of_two_bipartite_passes(count_fused, aggr, weighted, fmt):
+    # One layer, two propagates with different numbers of destination nodes
+    # (nodes -> groups -> nodes, as in HypergraphConv). The backward pass of
+    # the first runs after the second has set layer.num_nodes, and used to
+    # take that size: "[vjp] Output shape ... does not match cotangent shape".
+    rng = np.random.default_rng(0)
+    num_nodes, num_groups, num_edges = 25, 9, 80
+    edge_index = mx.array(
+        np.stack(
+            [
+                rng.integers(0, num_nodes, num_edges),
+                rng.integers(0, num_groups, num_edges),
+            ]
+        )
+    )
+    reverse = edge_index[::-1]
+    x = mx.random.normal((num_nodes, DIM), key=mx.random.key(0))
+    w = (
+        mx.random.uniform(0.5, 1.5, (num_edges,), key=mx.random.key(1))
+        if weighted
+        else None
+    )
+    layer = SimpleConv(aggr=aggr)
+
+    def loss(x):
+        kwargs = {"edge_weights": w}
+        groups = layer.propagate(
+            edge_index, (x, mx.zeros((num_groups, 1))), message_kwargs=kwargs
+        )
+        out = layer.propagate(
+            reverse, (groups, mx.zeros((num_nodes, 1))), message_kwargs=kwargs
+        )
+        return (out**2).sum()
+
+    with fused_message_passing_mode(False):
+        reference = mx.grad(loss)(x)
+    assert count_fused["n"] == 0
+    clear_csr_cache()
+    with fused_message_passing_mode(True, format=fmt):
+        for _ in range(5):  # "auto" switches to CSR after a few calls
+            np.testing.assert_allclose(
+                np.array(mx.grad(loss)(x)), np.array(reference), atol=1e-5
+            )
+    assert count_fused["n"] > 0
+
+
 def test_auto_format_switches_to_csr(graph, monkeypatch):
     edge_index, x, _ = graph
     layer = SimpleConv(aggr="add")
