@@ -84,6 +84,35 @@ def test_hypergraph_conv_matches_pyg(out_dim, bias, use_weights):
     assert_close(out, expected.detach().numpy(), PYG_TOL)
 
 
+@pytest.mark.parametrize("aggr", ["mean", "max", "var", "std", "mul"])
+@pytest.mark.parametrize("use_weights", [False, True])
+def test_hypergraph_conv_aggregations_match_pyg(aggr, use_weights):
+    """Normalizing after the aggregation is only exact for add/mean/max/min;
+    the other aggregations must still match PyG's per-membership weights."""
+    hyperedge_index, x, weights = make_hypergraph()
+    torch.manual_seed(0)
+    ref = pyg_nn.HypergraphConv(DIM, 6, aggr=aggr)
+    torch.nn.init.normal_(ref.bias)
+    layer = HypergraphConv(DIM, 6, aggr=aggr)
+    layer.lin.weight = to_mx(ref.lin.weight)
+    layer.bias = to_mx(ref.bias)
+
+    expected = ref(
+        torch.tensor(x),
+        torch.tensor(hyperedge_index),
+        hyperedge_weight=torch.tensor(weights) if use_weights else None,
+        num_edges=NUM_HYPEREDGES,
+    )
+    out = layer(
+        mx.array(hyperedge_index),
+        mx.array(x),
+        hyperedge_weights=mx.array(weights) if use_weights else None,
+        num_hyperedges=NUM_HYPEREDGES,
+    )
+
+    assert_close(out, expected.detach().numpy(), PYG_TOL)
+
+
 @pytest.mark.parametrize("use_weights", [False, True])
 def test_hypergraph_conv_gradients_match_pyg(use_weights):
     hyperedge_index, x, weights = make_hypergraph(seed=1)

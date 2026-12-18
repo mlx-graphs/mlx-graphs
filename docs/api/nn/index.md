@@ -350,8 +350,8 @@ Layers decorated with [`fused_message_passing()`][mlx_graphs.nn.fused_message_pa
 with a single sparse-dense matmul (SpMM) from `mlx-cluster` instead of
 gather-scatter, so the `[num_edges, features]` message array is never
 created. `GCNConv`, `SAGEConv`, `GINConv`, `GATConv`, `GATv2Conv`,
-`GraphConv`, `SGConv`, `APPNP`, `ChebConv`, `TAGConv` and
-`SimpleConv` use it out of the box (the attention layers aggregate with one
+`GraphConv`, `SGConv`, `APPNP`, `ChebConv`, `TAGConv`, `HypergraphConv`
+and `SimpleConv` use it out of the box (the attention layers aggregate with one
 SpMM per head). Layers whose messages can't be fused (e.g. GINE with edge
 features) fall back to gather-scatter automatically.
 

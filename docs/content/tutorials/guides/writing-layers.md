@@ -447,6 +447,8 @@ print(conv(edge_index, x, mx.random.normal((edge_index.shape[1], 8))).shape)
 
 A layer can also provide its own fused implementation by overriding `message_and_aggregate(edge_index, node_features, edge_weights=None, **kwargs)`.
 
+A layer that passes messages both ways on one graph (e.g. nodes -> hyperedges -> nodes in `HypergraphConv`) can call [`propagate_reversed()`][mlx_graphs.nn.MessagePassing.propagate_reversed] `(edge_index, ...)` for the way back. It gives the same result as `propagate(edge_index[::-1], ...)`, but reuses the CSR conversion of `edge_index` (its transpose) instead of converting a reversed copy, which is a new array, at every call.
+
 **``format``**
 
 `@fused_message_passing(format=...)` picks the kernel:
