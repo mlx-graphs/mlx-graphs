@@ -69,7 +69,7 @@ class FakeHyperGraphDataset(Dataset):
         dataset[0]
         >>> HyperGraphData(
                 edge_index(shape=(2, 50), int32)
-                node_features(shape=(54, 64), float32)
+                node_features(shape=(59, 64), float32)
                 graph_labels(shape=(1,), int32))
     """
 

@@ -88,7 +88,7 @@ class CornellTemporalHyperGraphDataset(Dataset):
         "contact-primary-school",
     )
     splits = ("train", "val", "test")
-    _url = "https://huggingface.co/datasets/SauravMaheshkar/{}/raw/main/processed/{}/{}"
+    _url = "https://huggingface.co/datasets/SauravMaheshkar/{}/resolve/main/processed/{}/{}"
 
     def __init__(
         self,
