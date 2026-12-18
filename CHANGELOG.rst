@@ -38,6 +38,24 @@ Hypergraph datasets
   as unsupported. ``plot.py`` fits long row labels and draws runs with a
   single graph size (``--quick``), which it could not before.
 
+HypergraphConv: one CSR conversion
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- ``HypergraphConv`` converts its hypergraph to CSR **once**, for both of
+  its passes, forward and backward. The hyperedges -> nodes pass used to give
+  fused message passing a reversed copy of ``hyperedge_index``, a new array
+  at every call, so it never used a cached CSR: below 1M memberships it
+  always ran the atomic COO kernel, and from 1M memberships it converted the
+  hypergraph again (a sort and a read-back to the host) at every call, keeping
+  every conversion in the CSR cache. It now reads the transpose that the
+  conversion of ``hyperedge_index`` already builds. Both passes are also an
+  unweighted SpMM followed by a scaling of the rows (``1/B_e``, ``1/D_i``)
+  instead of a weight per membership. Outputs are unchanged.
+- ``MessagePassing.propagate_reversed(edge_index, ...)``: ``propagate`` on the
+  reversed graph (messages from ``edge_index[1]`` to ``edge_index[0]``),
+  which, with fused message passing, reuses the CSR of ``edge_index`` (its
+  transpose) instead of converting a reversed copy.
+
 Large graphs
 ~~~~~~~~~~~~
 
@@ -71,6 +89,11 @@ Performance
   ``set_gatv2_score_kernel`` / ``gatv2_score_kernel_mode`` force either
   kernel. ``benchmarks/kernels/gatv2_scores.py`` compares the kernels, on
   real graphs too (``--datasets``).
+- ``GATConv`` and ``GATv2Conv`` with ``add_self_loops=True`` (the default)
+  reuse the self-looped edge index of a graph instead of building a new one
+  on every call, so fused message passing converts the graph to CSR once
+  instead of never (under 1M edges) or on every call (1M+ edges). Outputs
+  are unchanged; ``clear_norm_cache`` drops the cached graphs (#234).
 
 Features
 ~~~~~~~~

@@ -6,6 +6,9 @@ from mlx_graphs.nn.linear import Linear
 from mlx_graphs.nn.message_passing import MessagePassing, fused_message_passing
 from mlx_graphs.utils import scatter
 
+# Aggregations that commute with scaling each output row by a value >= 0
+_ROW_SCALABLE_AGGRS = ("add", "mean", "max", "min")
+
 
 def _safe_inverse(x: mx.array) -> mx.array:
     """``1 / x``, with 0 where ``x`` is 0 (empty hyperedges, isolated nodes)."""
@@ -147,19 +150,34 @@ class HypergraphConv(MessagePassing):
         project_first = self.node_features_dim > self.out_features_dim
         x = self.lin(node_features) if project_first else node_features
 
+        # Both normalizations depend only on the receiving row and are >= 0, so
+        # for add/mean/max/min each pass is an unweighted aggregation followed
+        # by a scaling of its rows. Other aggregations (e.g. "var", "mul") do
+        # not commute with that scaling: they weight each membership instead.
+        scale_rows = isinstance(self.aggr, str) and self.aggr in _ROW_SCALABLE_AGGRS
         # nodes -> hyperedges: mean of the member nodes (a (src, dst) tuple:
         # the dst array only gives the number of hyperedges)
         hyperedge_features = self.propagate(
             edge_index=hyperedge_index,
             node_features=(x, mx.zeros((num_hyperedges, 1), dtype)),
-            message_kwargs={"edge_weights": edge_norm[edge_idx]},
+            message_kwargs=None
+            if scale_rows
+            else {"edge_weights": edge_norm[edge_idx]},
         )
-        # hyperedges -> nodes: normalized by D
-        out = self.propagate(
-            edge_index=mx.stack([edge_idx, node_idx]),
+        if scale_rows:
+            hyperedge_features = hyperedge_features * edge_norm[:, None]
+        # hyperedges -> nodes, normalized by D. The same memberships read the
+        # other way: propagate_reversed reuses the CSR of hyperedge_index (its
+        # transpose) instead of converting a reversed copy at every call.
+        out = self.propagate_reversed(
+            edge_index=hyperedge_index,
             node_features=(hyperedge_features, mx.zeros((num_nodes, 1), dtype)),
-            message_kwargs={"edge_weights": node_norm[node_idx]},
+            message_kwargs=None
+            if scale_rows
+            else {"edge_weights": node_norm[node_idx]},
         )
+        if scale_rows:
+            out = out * node_norm[:, None]
 
         if not project_first:
             out = self.lin(out)

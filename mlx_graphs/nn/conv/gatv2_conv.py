@@ -33,8 +33,8 @@ if HAS_FUSED_KERNELS:
 # In "auto" mode, graphs with at least this many edges use
 # mlx_cluster.gatv2_scores. It is the size at which fused message passing
 # (format="auto") converts a graph to CSR on first use, so the CSR that
-# gatv2_scores needs costs no extra sort. Below it, the CSR is often never
-# built (e.g. with add_self_loops=True, which makes a new edge_index per call).
+# gatv2_scores needs costs no extra sort. Below it, the CSR is only built
+# after a few calls on the same graph, and never for a mini-batch seen once.
 _MLX_CLUSTER_MIN_EDGES = _AUTO_CSR_MIN_EDGES
 
 _score_kernel: GATv2ScoreKernel = "auto"
