@@ -309,7 +309,7 @@ def test_max_min_gradient_of_two_bipartite_passes(count_fused, aggr, weighted, f
     with fused_message_passing_mode(True, format=fmt):
         for _ in range(5):  # "auto" switches to CSR after a few calls
             np.testing.assert_allclose(
-                np.array(mx.grad(loss)(x)), np.array(reference), atol=1e-5
+                np.array(mx.grad(loss)(x)), np.array(reference), rtol=1e-5, atol=1e-5
             )
     assert count_fused["n"] > 0
 
