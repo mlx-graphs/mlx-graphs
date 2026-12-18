@@ -265,6 +265,55 @@ def test_max_min_gradient_of_duplicate_edges(count_fused, aggr, weights):
     np.testing.assert_allclose(np.array(reference[0]), np.array(expected), atol=1e-5)
 
 
+@pytest.mark.parametrize("fmt", ["coo", "csr", "auto"])
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("aggr", ["max", "min"])
+def test_max_min_gradient_of_two_bipartite_passes(count_fused, aggr, weighted, fmt):
+    # One layer, two propagates with different numbers of destination nodes
+    # (nodes -> groups -> nodes, as in HypergraphConv). The backward pass of
+    # the first runs after the second has set layer.num_nodes, and used to
+    # take that size: "[vjp] Output shape ... does not match cotangent shape".
+    rng = np.random.default_rng(0)
+    num_nodes, num_groups, num_edges = 25, 9, 80
+    edge_index = mx.array(
+        np.stack(
+            [
+                rng.integers(0, num_nodes, num_edges),
+                rng.integers(0, num_groups, num_edges),
+            ]
+        )
+    )
+    reverse = edge_index[::-1]
+    x = mx.random.normal((num_nodes, DIM), key=mx.random.key(0))
+    w = (
+        mx.random.uniform(0.5, 1.5, (num_edges,), key=mx.random.key(1))
+        if weighted
+        else None
+    )
+    layer = SimpleConv(aggr=aggr)
+
+    def loss(x):
+        kwargs = {"edge_weights": w}
+        groups = layer.propagate(
+            edge_index, (x, mx.zeros((num_groups, 1))), message_kwargs=kwargs
+        )
+        out = layer.propagate(
+            reverse, (groups, mx.zeros((num_nodes, 1))), message_kwargs=kwargs
+        )
+        return (out**2).sum()
+
+    with fused_message_passing_mode(False):
+        reference = mx.grad(loss)(x)
+    assert count_fused["n"] == 0
+    clear_csr_cache()
+    with fused_message_passing_mode(True, format=fmt):
+        for _ in range(5):  # "auto" switches to CSR after a few calls
+            np.testing.assert_allclose(
+                np.array(mx.grad(loss)(x)), np.array(reference), rtol=1e-5, atol=1e-5
+            )
+    assert count_fused["n"] > 0
+
+
 def test_auto_format_switches_to_csr(graph, monkeypatch):
     edge_index, x, _ = graph
     layer = SimpleConv(aggr="add")
@@ -436,3 +485,152 @@ def test_csr_format_compiles_with_edge_index_as_input(graph):
     compiled = mx.compile(lambda ei, h: conv(ei, h))
     out = compiled(mx.array(np.array(edge_index)), x)
     np.testing.assert_allclose(np.array(out), np.array(expected), atol=1e-5)
+
+
+# --- propagate_reversed: the reversed graph from the CSR of edge_index -------
+
+NUM_DST = 25  # a bipartite graph: NUM_NODES sources, NUM_DST destinations
+
+
+@fused_message_passing
+class BothWays(MessagePassing):
+    """Messages forward on edge_index, then back on the same edge_index."""
+
+    def __init__(self, aggr="add"):
+        super().__init__(aggr=aggr)
+
+    def __call__(self, edge_index, x, edge_weights=None):
+        h = self.forward(edge_index, x, edge_weights)
+        return self.backward(edge_index, h, x.shape[0], edge_weights)
+
+    def forward(self, edge_index, x, edge_weights=None):
+        return self.propagate(
+            edge_index,
+            (x, mx.zeros((NUM_DST, 1))),
+            message_kwargs={"edge_weights": edge_weights},
+        )
+
+    def backward(self, edge_index, h, num_src, edge_weights=None):
+        return self.propagate_reversed(
+            edge_index,
+            (h, mx.zeros((num_src, 1))),
+            message_kwargs={"edge_weights": edge_weights},
+        )
+
+
+@pytest.fixture
+def bipartite():
+    rng = np.random.default_rng(1)
+    edge_index = mx.array(
+        np.stack(
+            [rng.integers(0, NUM_NODES, NUM_EDGES), rng.integers(0, NUM_DST, NUM_EDGES)]
+        )
+    )
+    h = mx.random.normal((NUM_DST, DIM), key=mx.random.key(2))
+    weights = mx.random.uniform(shape=(NUM_EDGES,), key=mx.random.key(3))
+    return edge_index, h, weights
+
+
+@pytest.fixture
+def count_conversions(monkeypatch):
+    calls = {"n": 0}
+    original = mp._coo_to_csr
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mp, "_coo_to_csr", counting)
+    return calls
+
+
+@pytest.mark.parametrize("fmt", ["coo", "csr", "auto"])
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("aggr", ["add", "mean"])
+def test_propagate_reversed_matches_reversed_graph(bipartite, fmt, weighted, aggr):
+    edge_index, h, weights = bipartite
+    layer = BothWays(aggr)
+    w = weights if weighted else None
+    clear_csr_cache()
+
+    def reversed_out(h, w):
+        return layer.backward(edge_index, h, NUM_NODES, w)
+
+    def reference(h, w):
+        return layer.propagate(
+            edge_index[::-1],
+            (h, mx.zeros((NUM_NODES, 1))),
+            message_kwargs={"edge_weights": w},
+        )
+
+    def loss(f):
+        return lambda h, w: (f(h, w) ** 2).sum()
+
+    with fused_message_passing_mode(True, format=fmt):
+        # "auto" converts edge_index once the forward direction used it enough
+        for _ in range(mp._AUTO_CSR_MIN_USES):
+            layer.forward(edge_index, mx.zeros((NUM_NODES, DIM)))
+        out = reversed_out(h, w)
+        grads = mx.grad(loss(reversed_out), argnums=(0, 1) if weighted else 0)(h, w)
+    if fmt != "coo":
+        assert len(mp._csr_cache._entries) == 1  # no entry for a reversed copy
+    with fused_message_passing_mode(False):
+        expected = reference(h, w)
+        expected_grads = mx.grad(loss(reference), argnums=(0, 1) if weighted else 0)(
+            h, w
+        )
+
+    assert out.shape == (NUM_NODES, DIM)
+    close(out, expected)
+    for a, b in zip(
+        grads if weighted else [grads], expected_grads if weighted else [expected_grads]
+    ):
+        close(a, b)
+
+
+def test_propagate_reversed_reuses_the_forward_csr(bipartite, count_conversions):
+    edge_index, h, weights = bipartite
+    layer = BothWays()
+    x = mx.random.normal((NUM_NODES, DIM), key=mx.random.key(4))
+    clear_csr_cache()
+
+    def loss(x):
+        return (layer(edge_index, x, edge_weights=weights) ** 2).sum()
+
+    with fused_message_passing_mode(True, format="csr"):
+        for _ in range(5):
+            mx.eval(layer(edge_index, x, edge_weights=weights), mx.grad(loss)(x))
+    # one conversion serves both directions, forward and backward
+    assert count_conversions["n"] == 1
+    assert len(mp._csr_cache._entries) == 1
+
+
+def test_propagate_reversed_auto_waits_for_the_forward_direction(
+    bipartite, count_conversions
+):
+    edge_index, h, _ = bipartite
+    layer = BothWays()
+    clear_csr_cache()
+    with fused_message_passing_mode(True, format="auto"):
+        # alone, the reversed direction neither converts nor counts a use
+        for _ in range(mp._AUTO_CSR_MIN_USES + 1):
+            layer.backward(edge_index, h, NUM_NODES)
+        assert count_conversions["n"] == 0
+        assert len(mp._csr_cache._entries) == 0
+        for _ in range(mp._AUTO_CSR_MIN_USES):
+            layer.forward(edge_index, mx.zeros((NUM_NODES, DIM)))
+        layer.backward(edge_index, h, NUM_NODES)
+    assert count_conversions["n"] == 1
+    entry = next(iter(mp._csr_cache._entries.values()))
+    assert entry.reversed is not None and entry.uses == mp._AUTO_CSR_MIN_USES
+
+
+@pytest.mark.parametrize("aggr", ["max", "min"])
+def test_propagate_reversed_falls_back_for_max_min(bipartite, aggr):
+    edge_index, h, _ = bipartite
+    layer = BothWays(aggr)
+    with fused_message_passing_mode(True, format="csr"):
+        out = layer.backward(edge_index, h, NUM_NODES)
+    with fused_message_passing_mode(False):
+        expected = layer.propagate(edge_index[::-1], (h, mx.zeros((NUM_NODES, 1))))
+    close(out, expected)

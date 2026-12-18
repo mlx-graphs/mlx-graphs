@@ -716,6 +716,9 @@ class GraphData:
         e.g. `edge_index`. Other attributes are cnot incremented and keep their original
         values, e.g. node features.
         If incrementation is not used, the return value should be set to `None`.
+        A 2D attribute concatenated along axis 1 can also get one increment per
+        row, as a list (e.g. ``[num_nodes, num_hyperedges]`` for the
+        ``edge_index`` of :class:`~mlx_graphs.data.HyperGraphData`).
 
         Args:
             key: Name of the attribute on which change the default incrementation

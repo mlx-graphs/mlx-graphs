@@ -82,3 +82,8 @@
   text: Find the edges and features behind a prediction with GNNExplainer, Saliency and Integrated Gradients, on BA-Shapes and Cora.
   thumbnail: explainability.svg
   tags: [explainability, node-level]
+
+- notebook: pg_explainer
+  title: PGExplainer
+  text: Train an explainer once, then explain any node of BA-Shapes in one forward pass, compared with GNNExplainer.
+  tags: [explainability, node-level]

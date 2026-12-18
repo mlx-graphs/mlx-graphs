@@ -38,6 +38,9 @@ WordNet18
 WordNet18RR
 FakeDataset
 FakeHeteroDataset
+FakeHyperGraphDataset
+HyperGCNDataset
+CornellTemporalHyperGraphDataset
 JODIEDataset
 TGBLinkPropPredDataset
 TGBNodePropPredDataset

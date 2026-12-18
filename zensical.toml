@@ -69,6 +69,7 @@ nav = [
       { "Graph RAG (G-reasoner)" = "tutorials/notebooks/graph_rag_g_reasoner.md" },
       { "Molecules (QM9)" = "tutorials/notebooks/qm9_tutorial.md" },
       { "Explainability" = "tutorials/notebooks/explainability.md" },
+      { "PGExplainer" = "tutorials/notebooks/pg_explainer.md" },
     ] },
     { "Example scripts" = "tutorials/examples.md" },
   ] },

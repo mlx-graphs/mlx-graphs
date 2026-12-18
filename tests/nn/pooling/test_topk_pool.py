@@ -157,6 +157,10 @@ def test_pooling_gradients(pool_cls):
     assert "select.weight" in grads
     for name, grad in grads.items():
         assert mx.all(mx.isfinite(grad)).item(), name
+        if pool_cls is SAGPooling and name == "select.weight":
+            # SAGPooling scores one channel: score = x * w / |w| = x * sign(w),
+            # so this gradient is 0 up to rounding (as in PyG)
+            continue
         assert mx.any(grad != 0).item(), name
 
 

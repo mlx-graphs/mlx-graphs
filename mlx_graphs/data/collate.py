@@ -2,6 +2,7 @@ import mlx.core as mx
 import numpy as np
 
 from mlx_graphs.data.data import GraphData
+from mlx_graphs.data.hypergraph import HyperGraphData
 from mlx_graphs.data.utils import validate_list_of_graph_data
 
 _SCALAR_TYPES = (bool, int, float, np.bool_, np.integer, np.floating)
@@ -18,6 +19,11 @@ def collate(graph_list: list[GraphData]) -> dict:
     the indices in `edge_index` based on the cumsum of previous number
     of nodes per graph.
 
+    ``__inc__`` returns one increment for the whole attribute, or, for 2D
+    attributes concatenated along axis 1, one increment per row (e.g.
+    ``[num_nodes, num_hyperedges]`` for the ``edge_index`` of a
+    :class:`~mlx_graphs.data.HyperGraphData`, as in PyG).
+
     Args:
         graph_list: List of `GraphData` objects to collate
 
@@ -29,6 +35,17 @@ def collate(graph_list: list[GraphData]) -> dict:
     """
     batch_attr_dict = {}
     first_graph = graph_list[0]
+
+    # Hypergraphs offset their edge_index per row: batching them with other
+    # graphs would mix node and hyperedge ids.
+    hyper = [isinstance(graph, HyperGraphData) for graph in graph_list]
+    if any(hyper) and not all(hyper):
+        raise ValueError(
+            "Cannot batch HyperGraphData together with other graph types "
+            f"(graph {hyper.index(not hyper[0])} differs from graph 0)."
+        )
+    # Unbatching gives each graph back as an instance of its original class.
+    batch_attr_dict["_graph_class"] = type(first_graph)
 
     # `_num_nodes` is a scalar node count, not an array to concatenate.
     # It is handled separately at the end.
@@ -68,22 +85,45 @@ def collate(graph_list: list[GraphData]) -> dict:
         # `None` means no increment; 0 (e.g. a first graph without nodes)
         # still needs the offsets of the following graphs.
         if increment is not None:
-            increments = [graph.__inc__(attr) for graph in graph_list]
-            cumsum = np.zeros(len(graph_list) + 1, dtype=np.int64)
-            np.cumsum(increments, out=cumsum[1:])
+            # [num_graphs], or [num_graphs, rows] with one increment per row
+            increments = np.array(
+                [np.array(graph.__inc__(attr)) for graph in graph_list],
+                dtype=np.int64,
+            )
+            per_row = increments.ndim == 2
+            if per_row and (
+                cat_dim != 1
+                or batched.ndim != 2
+                or increments.shape[1] != batched.shape[0]
+            ):
+                raise ValueError(
+                    f"`__inc__('{attr}')` returned {increments.shape[1]} "
+                    "increments: one increment per row is only supported for "
+                    "2D attributes concatenated along axis 1 (found shape "
+                    f"{tuple(batched.shape)}, concatenated along axis {cat_dim})"
+                )
+            cumsum = np.zeros((len(graph_list) + 1, *increments.shape[1:]), np.int64)
+            np.cumsum(increments, axis=0, out=cumsum[1:])
 
-            # One offset per element along the concatenation axis, added in a
-            # single operation instead of one addition per graph.
-            offsets = np.repeat(cumsum[:-1], sizes)
-            shape = [1] * batched.ndim
-            shape[cat_dim] = -1
-            batched = batched + mx.array(offsets, dtype=batched.dtype).reshape(shape)
+            # One offset per element along the concatenation axis (per row for
+            # per-row increments), added in a single operation instead of one
+            # addition per graph.
+            offsets = np.repeat(cumsum[:-1], sizes, axis=0)
+            if per_row:
+                offsets = offsets.T  # [rows, num_elements], like `batched`
+            else:
+                shape = [1] * batched.ndim
+                shape[cat_dim] = -1
+                offsets = offsets.reshape(shape)
+            batched = batched + mx.array(offsets, dtype=batched.dtype)
 
             batch_attr_dict[f"_inc_{attr}"] = True
             batch_attr_dict[f"_cumsum_{attr}"] = mx.array(cumsum)
 
             if attr == "edge_index":
-                batch_indices = np.repeat(np.arange(len(graph_list)), increments)
+                # node counts: the increments, or those of the node ids (row 0)
+                num_nodes = increments[:, 0] if per_row else increments
+                batch_indices = np.repeat(np.arange(len(graph_list)), num_nodes)
                 batch_attr_dict["_batch_indices"] = mx.array(
                     batch_indices.astype(np.int32)
                 )

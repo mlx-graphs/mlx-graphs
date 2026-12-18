@@ -44,9 +44,42 @@ ThresholdConfig
 PyG runs gradient methods through Captum (`CaptumExplainer`); MLX has no
 Captum, so `Saliency` and `IntegratedGradients` are implemented natively.
 
+`PGExplainer` learns a small MLP that predicts edge masks from node
+embeddings. It must be trained once before explaining; after that, each
+explanation is a single forward pass, also for nodes it was not trained on.
+It explains edges only, for `explanation_type="phenomenon"`:
+
+```python
+from mlx_graphs.explain.algorithm import PGExplainer
+
+explainer = Explainer(
+    model=model,
+    algorithm=PGExplainer(epochs=30, lr=0.003),
+    explanation_type="phenomenon",
+    edge_mask_type="object",
+    model_config=dict(
+        mode="multiclass_classification", task_level="node", return_type="raw"
+    ),
+)
+for epoch in range(30):
+    for node in train_nodes:  # one node per step for node-level tasks
+        explainer.algorithm.train(
+            epoch, model, edge_index, node_features, target=labels, index=node
+        )
+explanation = explainer(edge_index, node_features, target=labels, index=10)
+```
+
+The node embeddings are the output of the model's last `MessagePassing`
+layer, recorded while the model runs (this is not thread-safe); pass
+`embedding_fn` to compute them yourself. The mask values usually end up
+squeezed towards 0 and only their order matters, so select edges with
+`threshold("topk", k)` rather than an absolute cutoff. A full walkthrough is in the
+[PGExplainer tutorial](../../tutorials/notebooks/pg_explainer.md).
+
 <!-- api mlx_graphs.explain.algorithm -->
 ExplainerAlgorithm
 GNNExplainer
+PGExplainer
 Saliency
 IntegratedGradients
 <!-- /api -->

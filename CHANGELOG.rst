@@ -27,6 +27,49 @@ Community detection
 - ``mlx_graphs.algorithms.community.modularity`` scores any partition (same
   value as ``igraph.Graph.modularity``).
 
+Hypergraph datasets
+~~~~~~~~~~~~~~~~~~~
+
+- **Datasets**: ``HyperGCNDataset``, the co-citation (Cora, CiteSeer,
+  PubMed) and co-authorship (Cora, DBLP) hypergraphs of HyperGCN with their
+  10 train/test splits, the standard node classification benchmarks of
+  hypergraph neural networks; ``CornellTemporalHyperGraphDataset``, the
+  temporal higher-order networks of PyG's dataset of that name, with one
+  ``HyperGraphData`` per split (timestamps in ``edge_timestamp``) instead of
+  PyG's one graph per simplex; and ``FakeHyperGraphDataset``, random
+  hypergraphs for tests. All return ``HyperGraphData``.
+- HyperGCN only publishes pickles: they are read by
+  ``datasets.utils.safe_pickle.restricted_pickle_load``, which only builds
+  containers, NumPy arrays and SciPy CSR matrices (without needing SciPy)
+  and refuses anything else.
+- ``examples/compute_dataset_stats.py`` counts the hyperedges of a hypergraph
+  as its edges, with ``memberships / nodes`` as its average degree.
+- **Benchmarks**: ``benchmarks/pyg_comparison`` compares ``HypergraphConv``
+  with PyG's (the ``hypergraph`` layer of the ``layer`` task, on random
+  hypergraphs) and trains it on the HyperGCN datasets (the new ``hypergraph``
+  task: time per epoch, loss curves, test accuracy at the last epoch).
+  Versions without ``HypergraphConv`` / ``HyperGCNDataset`` record those runs
+  as unsupported. ``plot.py`` fits long row labels and draws runs with a
+  single graph size (``--quick``), which it could not before.
+
+HypergraphConv: one CSR conversion
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- ``HypergraphConv`` converts its hypergraph to CSR **once**, for both of
+  its passes, forward and backward. The hyperedges -> nodes pass used to give
+  fused message passing a reversed copy of ``hyperedge_index``, a new array
+  at every call, so it never used a cached CSR: below 1M memberships it
+  always ran the atomic COO kernel, and from 1M memberships it converted the
+  hypergraph again (a sort and a read-back to the host) at every call, keeping
+  every conversion in the CSR cache. It now reads the transpose that the
+  conversion of ``hyperedge_index`` already builds. Both passes are also an
+  unweighted SpMM followed by a scaling of the rows (``1/B_e``, ``1/D_i``)
+  instead of a weight per membership. Outputs are unchanged.
+- ``MessagePassing.propagate_reversed(edge_index, ...)``: ``propagate`` on the
+  reversed graph (messages from ``edge_index[1]`` to ``edge_index[0]``),
+  which, with fused message passing, reuses the CSR of ``edge_index`` (its
+  transpose) instead of converting a reversed copy.
+
 Large graphs
 ~~~~~~~~~~~~
 
@@ -47,6 +90,24 @@ Large graphs
   ``MemmapGraphStore``) implementations. ``NeighborLoader((feature_store,
   graph_store), ...)`` gathers only the rows of the sampled nodes, so node
   features larger than the memory can be used for training.
+
+Performance
+~~~~~~~~~~~
+
+- ``GATv2Conv`` computes its attention scores with ``mlx_cluster.gatv2_scores``
+  on the Metal GPU for graphs with at least 1M edges (needs an mlx-cluster
+  with ``gatv2_scores``), and with the in-tree Metal kernel otherwise. The
+  mlx-cluster kernel's backward pass sums each node's edges on the CSR
+  instead of using atomics: 1.4-1.7x faster per layer on an M1 and
+  1.06-1.21x on an M3 Pro on such graphs, with the same results.
+  ``set_gatv2_score_kernel`` / ``gatv2_score_kernel_mode`` force either
+  kernel. ``benchmarks/kernels/gatv2_scores.py`` compares the kernels, on
+  real graphs too (``--datasets``).
+- ``GATConv`` and ``GATv2Conv`` with ``add_self_loops=True`` (the default)
+  reuse the self-looped edge index of a graph instead of building a new one
+  on every call, so fused message passing converts the graph to CSR once
+  instead of never (under 1M edges) or on every call (1M+ edges). Outputs
+  are unchanged; ``clear_norm_cache`` drops the cached graphs (#234).
 
 Features
 ~~~~~~~~
