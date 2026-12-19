@@ -10,10 +10,19 @@
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/algorithms/</loc>
       </url>
       <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/algorithms/LouvainResult/</loc>
+      </url>
+      <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/algorithms/MetaPath2Vec/</loc>
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/algorithms/Node2Vec/</loc>
+      </url>
+      <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/algorithms/louvain/</loc>
+      </url>
+      <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/algorithms/modularity/</loc>
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/data/</loc>
@@ -106,6 +115,9 @@
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/CoraFull/</loc>
       </url>
       <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/CornellTemporalHyperGraphDataset/</loc>
+      </url>
+      <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/DBLP/</loc>
       </url>
       <url>
@@ -124,6 +136,9 @@
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/FakeHeteroDataset/</loc>
       </url>
       <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/FakeHyperGraphDataset/</loc>
+      </url>
+      <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/Flickr/</loc>
       </url>
       <url>
@@ -134,6 +149,9 @@
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/HeterophilousGraphDataset/</loc>
+      </url>
+      <url>
+        <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/HyperGCNDataset/</loc>
       </url>
       <url>
         <loc>https://mlx-graphs.github.io/mlx-graphs/api/datasets/IMDB/</loc>

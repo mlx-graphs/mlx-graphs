@@ -2815,6 +2815,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3522,6 +3528,87 @@
     
   
   FakeHeteroDataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../datasets/FakeHyperGraphDataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  FakeHyperGraphDataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../datasets/HyperGCNDataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HyperGCNDataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../datasets/CornellTemporalHyperGraphDataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  CornellTemporalHyperGraphDataset
 
     
   </span>
@@ -17372,6 +17459,63 @@
   
   
   
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8_2" id="__nav_3_8_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Algorithms
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_3_8_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_8_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Algorithms
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
     <li class="md-nav__item">
       <a href="../algorithms/Node2Vec/" class="md-nav__link">
         
@@ -17415,6 +17559,164 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8_3" id="__nav_3_8_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Community detection
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_3_8_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_8_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Community detection
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../algorithms/louvain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  louvain
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../algorithms/modularity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  modularity
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../algorithms/LouvainResult/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  LouvainResult
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -20676,8 +20978,8 @@ also exported by <code>mlx_graphs.nn</code>, as in PyG.</p>
 with a single sparse-dense matmul (SpMM) from <code>mlx-cluster</code> instead of
 gather-scatter, so the <code>[num_edges, features]</code> message array is never
 created. <code>GCNConv</code>, <code>SAGEConv</code>, <code>GINConv</code>, <code>GATConv</code>, <code>GATv2Conv</code>,
-<code>GraphConv</code>, <code>SGConv</code>, <code>APPNP</code>, <code>ChebConv</code>, <code>TAGConv</code> and
-<code>SimpleConv</code> use it out of the box (the attention layers aggregate with one
+<code>GraphConv</code>, <code>SGConv</code>, <code>APPNP</code>, <code>ChebConv</code>, <code>TAGConv</code>, <code>HypergraphConv</code>
+and <code>SimpleConv</code> use it out of the box (the attention layers aggregate with one
 SpMM per head). Layers whose messages can't be fused (e.g. GINE with edge
 features) fall back to gather-scatter automatically.</p>
 <p>The default <code>format="auto"</code> starts with the COO kernel and switches to the
@@ -20712,9 +21014,12 @@ where <code>format="auto"</code> converts a graph to CSR on first use, so the CS
 </span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="k">with</span> <span class="n">gnn</span><span class="o">.</span><span class="n">gatv2_score_kernel_mode</span><span class="p">(</span><span class="s2">"metal"</span><span class="p">):</span>
 </span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">out</span> <span class="o">=</span> <span class="n">model</span><span class="p">(</span><span class="n">edge_index</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span>
 </span></code></pre></div>
-<p><code>"mlx_cluster"</code> uses it on graphs of any size; on graphs whose CSR isn't
-already cached (e.g. smaller graphs with <code>add_self_loops=True</code>, which builds a
-new <code>edge_index</code> on every call), that adds a sort of the edges per call.</p>
+<p><code>"mlx_cluster"</code> uses it on graphs of any size. It converts a graph to CSR
+on its first call and reuses the conversion while the same <code>edge_index</code> array
+is passed (with <code>add_self_loops=True</code>, the self-looped <code>edge_index</code> is cached
+per input array too, see <a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-function&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-function-name&quot;&gt;clear_norm_cache&lt;/span&gt;" href="clear_norm_cache/#mlx_graphs.nn.clear_norm_cache"><code>clear_norm_cache()</code></a>),
+so only graphs seen once, such as mini-batches, pay a sort of their edges per
+call.</p>
 <table>
 <thead>
 <tr>
