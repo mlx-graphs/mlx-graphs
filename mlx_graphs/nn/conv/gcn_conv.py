@@ -23,7 +23,9 @@ class GCNConv(MessagePassing):
 
     The normalization of a graph without edge weights is cached and reused as
     long as the same ``edge_index`` array is passed, which is the common case
-    in full-batch training. Build a new array instead of modifying an
+    in full-batch training. With edge weights, only the self-looped graph is
+    cached: the normalized weights are recomputed at every call, so changing
+    or learned weights are always used. Build a new array instead of modifying an
     ``edge_index`` in place between calls, or call
     :func:`~mlx_graphs.nn.clear_norm_cache`.
 

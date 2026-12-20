@@ -125,9 +125,11 @@ def test_gcn_conv_norm_cache():
     assert len(gcn_conv._norm_cache._entries) == 2
     assert not np.allclose(np.array(out), np.array(out_other), atol=1e-3)
 
-    # edge weights bypass the cache
+    # edge weights: only the self-looped structure is cached
     conv1(edge_index, x, edge_weights=mx.ones((edge_index.shape[1],)))
-    assert len(gcn_conv._norm_cache._entries) == 2
+    assert len(gcn_conv._norm_cache._entries) == 3
+    conv1(edge_index, x, edge_weights=mx.full((edge_index.shape[1],), 2.0))
+    assert len(gcn_conv._norm_cache._entries) == 3
 
 
 def test_gcn_conv_empty_graph_with_self_loops():

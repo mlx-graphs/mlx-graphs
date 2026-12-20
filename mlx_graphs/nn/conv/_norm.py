@@ -54,7 +54,39 @@ def gcn_norm(
         The edge index (with self-loops if requested) and one normalized weight
         per edge, of shape `[num_edges_out]`.
     """
+    if add_self_loops:
+        looped, needs_loop = _gcn_loop_structure(edge_index, num_nodes)
+    else:
+        looped, needs_loop = edge_index, None
+    return looped, _gcn_norm_weights(
+        edge_index, looped, needs_loop, num_nodes, edge_weights, fill_value
+    )
+
+
+def _gcn_loop_structure(
+    edge_index: mx.array, num_nodes: int
+) -> Tuple[mx.array, mx.array]:
+    """The part of :func:`gcn_norm` that depends only on the graph: the
+    self-looped edge index and, for every node, whether it gets a new
+    self-loop (``True`` for the nodes without one)."""
     row, col = edge_index[0], edge_index[1]
+    is_loop = (row == col).astype(mx.int32)
+    num_loops = mx.zeros((num_nodes,), dtype=mx.int32).at[row].add(is_loop)
+    return _append_self_loops(edge_index, num_nodes), num_loops == 0
+
+
+def _gcn_norm_weights(
+    edge_index: mx.array,
+    looped: mx.array,
+    needs_loop: Optional[mx.array],
+    num_nodes: int,
+    edge_weights: Optional[mx.array],
+    fill_value: float,
+) -> mx.array:
+    """The part of :func:`gcn_norm` that depends on the edge weights: one
+    normalized weight per edge of ``looped``. ``needs_loop`` is ``None``
+    without self-loops (then ``looped`` is ``edge_index``)."""
+    col = edge_index[1]
     weights = None if edge_weights is None else edge_weights.reshape(-1)
 
     # In-degree; the unweighted case uses the exact integer count.
@@ -62,20 +94,15 @@ def gcn_norm(
     if weights is None:
         weights = mx.ones((edge_index.shape[1],), dtype=mx.float32)
 
-    if add_self_loops:
-        is_loop = (row == col).astype(mx.int32)
-        num_loops = mx.zeros((num_nodes,), dtype=mx.int32).at[row].add(is_loop)
-        loop_weights = (num_loops == 0).astype(weights.dtype)
+    if needs_loop is not None:
+        loop_weights = needs_loop.astype(weights.dtype)
         if fill_value != 1.0:
             loop_weights = loop_weights * fill_value
-
         deg = deg + loop_weights
         weights = mx.concatenate([weights, loop_weights])
-        edge_index = _append_self_loops(edge_index, num_nodes)
-        row, col = edge_index[0], edge_index[1]
 
     deg_inv_sqrt = invert_sqrt_degree(deg)
-    return edge_index, deg_inv_sqrt[row] * weights * deg_inv_sqrt[col]
+    return deg_inv_sqrt[looped[0]] * weights * deg_inv_sqrt[looped[1]]
 
 
 def laplacian(
@@ -141,9 +168,10 @@ class _NormCache:
 
     Recomputing the normalization at every layer and every epoch is wasted
     work in full-batch training, and returning the same arrays each time also
-    lets fused message passing reuse its CSR conversion. Only graphs without
-    edge weights are cached, and for the attention layers only the self-looped
-    structure (not the edge features). The cache keeps a reference to each
+    lets fused message passing reuse its CSR conversion. Graphs without edge
+    weights are cached whole; for graphs with edge weights and for the
+    attention layers, only the self-looped structure is cached (not the
+    weights or the edge features). The cache keeps a reference to each
     edge_index, so its ``id`` cannot be reused by another array while the
     entry is alive.
     """
@@ -182,8 +210,9 @@ def clear_norm_cache() -> None:
     """Drops the cached graph normalizations.
 
     Layers such as :class:`~mlx_graphs.nn.GCNConv` cache the normalization of
-    a graph without edge weights, and :class:`~mlx_graphs.nn.GATConv` and
-    :class:`~mlx_graphs.nn.GATv2Conv` cache its self-looped edge index. Both
+    a graph without edge weights and the self-looped edge index of a graph
+    with edge weights, and :class:`~mlx_graphs.nn.GATConv` and
+    :class:`~mlx_graphs.nn.GATv2Conv` cache its self-looped edge index. All
     are reused as long as the same ``edge_index`` array is passed. Call this
     after modifying an ``edge_index`` in place.
     """
@@ -197,10 +226,27 @@ def cached_gcn_norm(
     add_self_loops: bool = True,
     fill_value: float = 1.0,
 ) -> Tuple[mx.array, mx.array]:
-    """:func:`gcn_norm`, cached per ``edge_index`` array when the graph has no
-    edge weights."""
+    """:func:`gcn_norm`, cached per ``edge_index`` array.
+
+    Without edge weights the whole result is cached. With edge weights only
+    the self-looped edge index is (it depends only on the graph): the
+    normalized weights are computed at every call, so new or learned weights
+    are always used, and gradients flow to them. Either way the same
+    ``edge_index`` array gives back the same self-looped array, which lets
+    fused message passing reuse its CSR conversion.
+    """
     if edge_weights is not None:
-        return gcn_norm(edge_index, num_nodes, edge_weights, add_self_loops, fill_value)
+        if not add_self_loops:
+            # the input edge_index is returned as is: nothing to cache
+            return gcn_norm(edge_index, num_nodes, edge_weights, False, fill_value)
+        looped, needs_loop = _norm_cache.get(
+            edge_index,
+            ("gcn_loops", num_nodes),
+            lambda: _gcn_loop_structure(edge_index, num_nodes),
+        )
+        return looped, _gcn_norm_weights(
+            edge_index, looped, needs_loop, num_nodes, edge_weights, fill_value
+        )
     return _norm_cache.get(
         edge_index,
         ("gcn", num_nodes, add_self_loops, fill_value),
