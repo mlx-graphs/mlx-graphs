@@ -13,6 +13,19 @@ Changelog
 Unreleased
 ----------
 
+Weighted GCN normalization: one CSR conversion
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- The layers built on the GCN normalization (``GCNConv``, ``SGConv``,
+  ``SSGConv``, ``GCN2Conv``, ``TAGConv``, ``LGConv``, ``FAConv``,
+  ``ARMAConv``, ``MixHopConv``, ``APPNP``, ``LightGCN``, ``LabelPropagation``)
+  now cache the self-looped edge index of a graph **with edge weights**, as
+  they already did without. They used to build a new one at every call, so
+  fused message passing converted the graph to CSR again at every call (a
+  sort and a read-back to the host) and kept every conversion in its cache.
+  The normalized weights are still computed at every call, so changing or
+  learned edge weights are always used. Outputs are unchanged.
+
 Community detection
 ~~~~~~~~~~~~~~~~~~~
 
