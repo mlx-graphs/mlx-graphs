@@ -52,6 +52,12 @@
   tags: [heterogeneous, vs PyG]
   home: true
 
+- notebook: hypergraphs
+  title: Hypergraphs
+  text: Groups instead of pairs, from five people and two projects to HypergraphConv on co-citation Cora. No prior knowledge needed.
+  thumbnail: hypergraphs.svg
+  tags: [beginner, hypergraphs, node-level]
+
 - notebook: graph_transformers_gps
   title: Graph transformers with GPS
   text: GPSConv with random-walk encodings on Peptides-func, plus Performer, SGFormer and Polynormer.

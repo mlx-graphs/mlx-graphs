@@ -64,6 +64,7 @@ nav = [
       { "Link prediction" = "tutorials/notebooks/link_prediction.md" },
       { "Temporal graph networks" = "tutorials/notebooks/temporal_graph_networks.md" },
       { "Heterogeneous graphs" = "tutorials/notebooks/heterogeneous_to_hetero.md" },
+      { "Hypergraphs" = "tutorials/notebooks/hypergraphs.md" },
       { "Graph transformers (GPS)" = "tutorials/notebooks/graph_transformers_gps.md" },
       { "Intrusion detection" = "tutorials/notebooks/cybersecurity.md" },
       { "Graph RAG (G-reasoner)" = "tutorials/notebooks/graph_rag_g_reasoner.md" },
