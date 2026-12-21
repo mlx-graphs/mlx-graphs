@@ -22,7 +22,16 @@ def main():
         )
 
     from benchmarks.common import peak_footprint_gb
-    from benchmarks.workloads import LAYERS, run_graph, run_layer, run_node
+    from benchmarks.workloads import (
+        HYPERGCN_DATASETS,
+        LAYER_TASK_LAYERS,
+        LAYERS,
+        Unsupported,
+        run_graph,
+        run_hypergraph,
+        run_layer,
+        run_node,
+    )
 
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="task", required=True)
@@ -34,7 +43,7 @@ def main():
 
     p = sub.add_parser("layer")
     common_args(p)
-    p.add_argument("--layer", choices=LAYERS, required=True)
+    p.add_argument("--layer", choices=LAYER_TASK_LAYERS, required=True)
     p.add_argument("--num-nodes", type=int, required=True)
     p.add_argument("--num-edges", type=int, required=True)
     p.add_argument("--dim", type=int, default=128)
@@ -63,6 +72,17 @@ def main():
     p.add_argument("--eval-every", type=int, default=5)
     p.add_argument("--batch-size", type=int, default=64)
 
+    p = sub.add_parser("hypergraph")
+    common_args(p)
+    p.add_argument("--dataset", choices=HYPERGCN_DATASETS, required=True)
+    p.add_argument("--model", choices=["hypergraph"], default="hypergraph")
+    p.add_argument("--hidden", type=int, default=64)
+    p.add_argument("--num-layers", type=int, default=2)
+    p.add_argument("--dropout", type=float, default=0.5)
+    p.add_argument("--lr", type=float, default=0.01)
+    p.add_argument("--epochs", type=int, default=200)
+    p.add_argument("--eval-every", type=int, default=10)
+
     args = parser.parse_args()
     warnings.filterwarnings("ignore")
     if args.framework == "mlx-graphs":
@@ -71,7 +91,18 @@ def main():
         # keep MLX from holding on to freed buffers without bound
         mx.set_cache_limit(4 * 1024**3)
 
-    result = {"layer": run_layer, "node": run_node, "graph": run_graph}[args.task](args)
+    tasks = {
+        "layer": run_layer,
+        "node": run_node,
+        "graph": run_graph,
+        "hypergraph": run_hypergraph,
+    }
+    try:
+        result = tasks[args.task](args)
+    except Unsupported as e:
+        # run.py records this as "unsupported" instead of a failure
+        print(f"unsupported: {e}", file=sys.stderr)
+        return 3
     result["peak_memory_gb"] = peak_footprint_gb()
     print(json.dumps({**vars(args), **result}))
     return 0

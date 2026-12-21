@@ -1,0 +1,22 @@
+{
+  "chip": "Apple M1",
+  "memory_gb": 8,
+  "os": "macOS 26.1",
+  "python": "3.13.5",
+  "mlx": "0.32.4",
+  "mlx-graphs": "0.0.8.dev53+g0b55a41a3.d20261203",
+  "mlx-cluster": "0.1.5",
+  "torch": "2.15.0",
+  "torch_geometric": "2.8.1",
+  "library": {
+    "label": "unknown-0b55a41",
+    "version": "unknown",
+    "commit": "0b55a41a367fa14a9e3a336db6b396d3ff061b11",
+    "commit_date": "2026-12-02T23:35:48-08:00",
+    "commit_subject": "feat(datasets): add hypergraph datasets",
+    "branch": "HyperGraphDatasets",
+    "dirty": false,
+    "repo_root": "/Users/vinaypandya/mlx_projects/mlx-graphs",
+    "imported_from": "/Users/vinaypandya/mlx_projects/mlx-graphs/mlx_graphs"
+  }
+}

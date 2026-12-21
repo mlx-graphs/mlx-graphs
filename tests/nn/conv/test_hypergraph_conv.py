@@ -84,6 +84,35 @@ def test_hypergraph_conv_matches_pyg(out_dim, bias, use_weights):
     assert_close(out, expected.detach().numpy(), PYG_TOL)
 
 
+@pytest.mark.parametrize("aggr", ["mean", "max", "var", "std", "mul"])
+@pytest.mark.parametrize("use_weights", [False, True])
+def test_hypergraph_conv_aggregations_match_pyg(aggr, use_weights):
+    """Normalizing after the aggregation is only exact for add/mean/max/min;
+    the other aggregations must still match PyG's per-membership weights."""
+    hyperedge_index, x, weights = make_hypergraph()
+    torch.manual_seed(0)
+    ref = pyg_nn.HypergraphConv(DIM, 6, aggr=aggr)
+    torch.nn.init.normal_(ref.bias)
+    layer = HypergraphConv(DIM, 6, aggr=aggr)
+    layer.lin.weight = to_mx(ref.lin.weight)
+    layer.bias = to_mx(ref.bias)
+
+    expected = ref(
+        torch.tensor(x),
+        torch.tensor(hyperedge_index),
+        hyperedge_weight=torch.tensor(weights) if use_weights else None,
+        num_edges=NUM_HYPEREDGES,
+    )
+    out = layer(
+        mx.array(hyperedge_index),
+        mx.array(x),
+        hyperedge_weights=mx.array(weights) if use_weights else None,
+        num_hyperedges=NUM_HYPEREDGES,
+    )
+
+    assert_close(out, expected.detach().numpy(), PYG_TOL)
+
+
 @pytest.mark.parametrize("use_weights", [False, True])
 def test_hypergraph_conv_gradients_match_pyg(use_weights):
     hyperedge_index, x, weights = make_hypergraph(seed=1)
@@ -171,6 +200,27 @@ def test_hypergraph_conv_weights_only_normalize_nodes():
     assert_close(doubled, 0.5 * np.array(out), FUSED_TOL)
 
 
+@pytest.mark.skipif(not mp.HAS_FUSED_KERNELS, reason="mlx_cluster SpMM not installed")
+@pytest.mark.parametrize("fmt", ["coo", "csr", "auto"])
+@pytest.mark.parametrize("aggr", ["max", "min"])
+def test_hypergraph_conv_max_min_gradients(fmt, aggr):
+    """The two passes have different numbers of destination rows; the
+    backward of the first one used to take the size of the second."""
+    hyperedge_index, x, weights = make_hypergraph()
+    hyperedge_index, x = mx.array(hyperedge_index), mx.array(x)
+    layer = HypergraphConv(DIM, 6, aggr=aggr)
+
+    def loss_fn(features):
+        out = layer(hyperedge_index, features, mx.array(weights), NUM_HYPEREDGES)
+        return out.square().sum()
+
+    with fused_message_passing_mode(False):
+        reference = mx.grad(loss_fn)(x)
+    with fused_message_passing_mode(True, format=fmt):
+        for _ in range(5):  # "auto" switches to CSR after a few calls
+            assert_close(mx.grad(loss_fn)(x), reference, FUSED_TOL)
+
+
 def test_hypergraph_conv_invalid_inputs():
     layer = HypergraphConv(4, 3)
     x = mx.random.normal((4, 4))
@@ -181,10 +231,12 @@ def test_hypergraph_conv_invalid_inputs():
 
 
 @pytest.mark.skipif(not mp.HAS_FUSED_KERNELS, reason="mlx_cluster SpMM not installed")
+@pytest.mark.parametrize("fmt", ["coo", "csr", "auto"])
 @pytest.mark.parametrize("out_dim", [6, 20])
 @pytest.mark.parametrize("use_weights", [False, True])
-def test_hypergraph_conv_fused_matches_gather_scatter(out_dim, use_weights):
+def test_hypergraph_conv_fused_matches_gather_scatter(fmt, out_dim, use_weights):
     hyperedge_index, x, weights = make_hypergraph()
+    hyperedge_index = mx.array(hyperedge_index)  # the same array every call
     layer = HypergraphConv(DIM, out_dim)
     args = dict(
         hyperedge_weights=mx.array(weights) if use_weights else None,
@@ -192,13 +244,47 @@ def test_hypergraph_conv_fused_matches_gather_scatter(out_dim, use_weights):
     )
 
     def loss_fn(features):
-        return layer(mx.array(hyperedge_index), features, **args).square().sum()
+        return layer(hyperedge_index, features, **args).square().sum()
 
-    fused = layer(mx.array(hyperedge_index), mx.array(x), **args)
-    fused_grad = mx.grad(loss_fn)(mx.array(x))
+    mp.clear_csr_cache()
+    with fused_message_passing_mode(True, format=fmt):
+        # "auto" switches to the CSR (both directions) after a few uses
+        for _ in range(mp._AUTO_CSR_MIN_USES):
+            layer(hyperedge_index, mx.array(x), **args)
+        fused = layer(hyperedge_index, mx.array(x), **args)
+        fused_grad = mx.grad(loss_fn)(mx.array(x))
     with fused_message_passing_mode(False):
-        reference = layer(mx.array(hyperedge_index), mx.array(x), **args)
+        reference = layer(hyperedge_index, mx.array(x), **args)
         reference_grad = mx.grad(loss_fn)(mx.array(x))
 
     assert_close(fused, reference, FUSED_TOL)
     assert_close(fused_grad, reference_grad, FUSED_TOL)
+
+
+@pytest.mark.skipif(not mp.HAS_FUSED_KERNELS, reason="mlx_cluster SpMM not installed")
+@pytest.mark.parametrize("fmt", ["csr", "auto"])
+def test_hypergraph_conv_converts_once(monkeypatch, fmt):
+    """Both passes, forward and backward, use one CSR conversion of
+    hyperedge_index: the hyperedges -> nodes pass reads its transpose."""
+    conversions = {"n": 0}
+    original = mp._coo_to_csr
+
+    def counting(*args, **kwargs):
+        conversions["n"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mp, "_coo_to_csr", counting)
+    monkeypatch.setattr(mp, "_AUTO_CSR_MIN_EDGES", 1)  # "auto": as a large graph
+    hyperedge_index, x, _ = make_hypergraph()
+    hyperedge_index, x = mx.array(hyperedge_index), mx.array(x)
+    layer = HypergraphConv(DIM, 6)
+
+    def loss_fn(features):
+        return layer(hyperedge_index, features).square().sum()
+
+    mp.clear_csr_cache()
+    with fused_message_passing_mode(True, format=fmt):
+        for _ in range(6):
+            mx.eval(layer(hyperedge_index, x), mx.grad(loss_fn)(x))
+    assert conversions["n"] == 1
+    assert len(mp._csr_cache._entries) == 1

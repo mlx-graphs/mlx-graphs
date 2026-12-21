@@ -64,6 +64,11 @@ def load_versions(chip_dir):
         label = library.get("label") or os.path.basename(version_dir)
         with open(path) as f:
             records = [json.loads(line) for line in f if line.strip()]
+        # configurations a version cannot run (e.g. hypergraphs before
+        # HypergraphConv) are not compared
+        records = [
+            r for r in records if not r.get("status", "ok").startswith("unsupported")
+        ]
         versions.append((label, system, records))
     versions.sort(key=lambda v: _commit_time(v[1]))
     return versions
@@ -172,6 +177,7 @@ def fig_history(versions, task, theme_name, out):
         "layer": "mlx-graphs across versions: one layer",
         "node": "mlx-graphs across versions: node classification",
         "graph": "mlx-graphs across versions: graph classification",
+        "hypergraph": "mlx-graphs across versions: hypergraph node classification",
     }[task]
     fig.text(0.015, 1 - 0.12 / height, title, fontsize=12, weight="semibold", va="top")
     fig.text(
@@ -342,6 +348,7 @@ def history_markdown(versions, chip_dir, figures):
         ("layer", "One layer, forward + backward", "forward_backward_ms"),
         ("node", "Full-batch node classification", "epoch_ms"),
         ("graph", "Graph classification", "epoch_ms"),
+        ("hypergraph", "Hypergraph node classification", "epoch_ms"),
     )
     for task, title, metric in sections:
         rows, per_version = task_rows(versions, task)
@@ -419,7 +426,7 @@ def main():
     figures = set()
     for theme_name, theme in THEMES.items():
         setup_style(theme)
-        for task in ("layer", "node", "graph"):
+        for task in ("layer", "node", "graph", "hypergraph"):
             path = os.path.join(fig_dir, f"history_{task}_{theme_name}.png")
             if fig_history(versions, task, theme_name, path):
                 figures.add(task)

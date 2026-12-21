@@ -26,7 +26,7 @@ from typing import Optional
 
 import mlx.core as mx
 
-from mlx_graphs.data import GraphData, HeteroGraphData, TemporalData
+from mlx_graphs.data import GraphData, HeteroGraphData, HyperGraphData, TemporalData
 
 
 def _present(*values) -> bool:
@@ -74,8 +74,31 @@ def compute_temporal_graph_stats(data: TemporalData) -> dict:
     }
 
 
+def compute_hypergraph_stats(data: HyperGraphData) -> dict:
+    """Statistics of a hypergraph: the edges are the hyperedges, and the
+    average degree is the average number of hyperedges of a node
+    (memberships / nodes)."""
+    num_nodes, memberships = data.num_nodes, data.edge_index.shape[1]
+    kinds = {
+        "features": [("node", data.node_features), ("edge", data.edge_features)],
+        "labels": [("node", data.node_labels), ("edge", data.edge_labels)],
+    }
+    stats = {
+        "num_nodes": num_nodes,
+        "num_edges": data.num_edges,
+        "num_memberships": memberships,
+        "avg_node_degree": round(memberships / num_nodes, 2) if num_nodes else 0.0,
+    }
+    for key, items in kinds.items():
+        found = [kind for kind, value in items if value is not None]
+        stats[key] = ", ".join(found) if found else "none"
+    return stats
+
+
 def compute_graph_stats(data: GraphData) -> dict:
     """Compute statistics for a single graph."""
+    if isinstance(data, HyperGraphData):
+        return compute_hypergraph_stats(data)
     if isinstance(data, HeteroGraphData):
         return compute_hetero_graph_stats(data)
     if isinstance(data, TemporalData):
@@ -137,7 +160,8 @@ def compute_dataset_stats(
 
     For a dataset of several graphs, nodes and edges are averages per graph,
     prefixed with "~", and the average degree is 2 * edges / nodes over all
-    the graphs.
+    the graphs (memberships / nodes for hypergraphs, whose edges are the
+    hyperedges).
     """
     all_stats = []
     num_graphs = len(dataset)
@@ -155,14 +179,19 @@ def compute_dataset_stats(
     if all_stats:
         total_nodes = sum(s["num_nodes"] for s in all_stats)
         total_edges = sum(s["num_edges"] for s in all_stats)
+        # hypergraphs: hyperedges per node (memberships / nodes)
+        if all("num_memberships" in s for s in all_stats):
+            ends = sum(s["num_memberships"] for s in all_stats)
+        else:
+            ends = 2.0 * total_edges
         if num_graphs == 1:
             nodes, edges = f"{total_nodes:,}", f"{total_edges:,}"
-            degree = f"{2.0 * total_edges / total_nodes:.2f}"
+            degree = f"{ends / total_nodes:.2f}"
         else:
             n = len(all_stats)
             nodes = f"~{total_nodes / n:,.1f}"
             edges = f"~{total_edges / n:,.1f}"
-            degree = f"~{2.0 * total_edges / total_nodes:.2f}"
+            degree = f"~{ends / total_nodes:.2f}"
         agg = {
             "dataset": dataset_name,
             "num_graphs": f"{num_graphs:,}",
@@ -360,6 +389,17 @@ def main():
     dataset_registry["wikics"] = ("WikiCS", WikiCS, {})
     dataset_registry["fb15k_237"] = ("FB15k_237", FB15k_237, {})
     dataset_registry["wordnet18rr"] = ("WordNet18RR", WordNet18RR, {})
+
+    # Hypergraphs (edges are hyperedges, see compute_hypergraph_stats)
+    from mlx_graphs.datasets import HyperGCNDataset
+
+    for kind, names in HyperGCNDataset.names.items():
+        for name in names:
+            dataset_registry[f"hypergcn_{kind}_{name}"] = (
+                "HyperGCNDataset",
+                HyperGCNDataset,
+                {"name": name, "kind": kind},
+            )
 
     # Collections (one example each; the split is the one the docs table loads),
     # heterogeneous and temporal graphs
