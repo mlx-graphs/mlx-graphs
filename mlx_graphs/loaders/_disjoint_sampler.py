@@ -18,6 +18,10 @@ semantics:
 
 Every hop is a handful of numpy operations over the whole frontier: there is
 no per-node Python loop.
+
+When the installed ``mlx_cluster`` has ``temporal_neighbor_sample`` (the
+same sampler in C++, which also releases the GIL), it is used instead: see
+:func:`disjoint_neighbor_sample`.
 """
 
 from typing import Any, Optional
@@ -25,6 +29,13 @@ from typing import Any, Optional
 import numpy as np
 
 from ._utils import segment_arange
+
+try:  # mlx_cluster >= 0.1.6
+    from mlx_cluster import temporal_neighbor_sample as _cpp_temporal_sample
+except ImportError:  # older mlx_cluster, or not installed
+    _cpp_temporal_sample = None
+
+SAMPLER_BACKENDS = ("auto", "numpy", "mlx_cluster")
 
 
 def build_csc(
@@ -180,8 +191,17 @@ def disjoint_neighbor_sample(
     csc_time: Optional[np.ndarray] = None,
     replace: bool = False,
     temporal_strategy: str = "uniform",
+    backend: str = "auto",
 ) -> DisjointSample:
     """Samples one K-hop subgraph per seed (pyg-lib's ``disjoint=True``).
+
+    Runs ``mlx_cluster.temporal_neighbor_sample`` (C++, without holding the
+    GIL) when the installed ``mlx_cluster`` has it, and the NumPy sampler of
+    this module otherwise. Both give the same output with all neighbors or
+    ``temporal_strategy="last"``, and the same distribution for random
+    samples (the random draws themselves differ). The C++ sampler's seed is
+    drawn from NumPy's global RNG, so ``np.random.seed(...)`` makes either
+    reproducible.
 
     Args:
         colptr: CSC column pointers.
@@ -197,10 +217,60 @@ def disjoint_neighbor_sample(
         replace: Sample with replacement.
         temporal_strategy: ``"uniform"`` or ``"last"`` (the ``k`` most
             recent valid neighbors).
+        backend: ``"auto"`` (C++ if available), ``"numpy"`` or
+            ``"mlx_cluster"``.
 
     Returns:
         A :class:`DisjointSample`.
     """
+    if backend not in SAMPLER_BACKENDS:
+        raise ValueError(
+            f"`backend` must be one of {SAMPLER_BACKENDS} (got '{backend}')"
+        )
+    if backend == "mlx_cluster" and _cpp_temporal_sample is None:
+        raise ImportError(
+            "backend='mlx_cluster' needs an mlx_cluster with "
+            "temporal_neighbor_sample (0.1.6 or later)"
+        )
+    if backend == "numpy" or _cpp_temporal_sample is None:
+        return _numpy_disjoint_neighbor_sample(
+            colptr, row, seeds, num_neighbors, seed_time, csc_time, replace,
+            temporal_strategy,
+        )  # fmt: skip
+    if temporal_strategy not in ("uniform", "last"):
+        raise ValueError(
+            "`temporal_strategy` must be 'uniform' or 'last' "
+            f"(got '{temporal_strategy}')"
+        )
+    out = _cpp_temporal_sample(
+        colptr,
+        row,
+        seeds,
+        num_neighbors,
+        seed_time=seed_time,
+        csc_time=csc_time,
+        replace=replace,
+        temporal_strategy=temporal_strategy,
+        seed=int(np.random.randint(0, 2**31 - 1)),
+    )
+    return DisjointSample(
+        out.node, out.batch, out.row, out.col, out.edge,
+        list(out.num_sampled_nodes), list(out.num_sampled_edges),
+    )  # fmt: skip
+
+
+def _numpy_disjoint_neighbor_sample(
+    colptr: np.ndarray,
+    row: np.ndarray,
+    seeds: np.ndarray,
+    num_neighbors: list[int],
+    seed_time: Optional[np.ndarray] = None,
+    csc_time: Optional[np.ndarray] = None,
+    replace: bool = False,
+    temporal_strategy: str = "uniform",
+) -> DisjointSample:
+    """The NumPy implementation of :func:`disjoint_neighbor_sample` (same
+    arguments, without ``backend``)."""
     if temporal_strategy not in ("uniform", "last"):
         raise ValueError(
             "`temporal_strategy` must be 'uniform' or 'last' "
@@ -226,7 +296,8 @@ def disjoint_neighbor_sample(
     f_node, f_batch = seeds, batches[0]
     total = num_seeds
 
-    for k in num_neighbors:
+    last_hop = len(num_neighbors) - 1
+    for hop, k in enumerate(num_neighbors):
         starts = colptr[f_node]
         ends = colptr[f_node + 1]
         if temporal:
@@ -265,12 +336,13 @@ def disjoint_neighbor_sample(
         num_sampled_nodes.append(int(new_nodes.size))
         num_sampled_edges.append(int(pos.size))
 
-        new_keys = key[new_at]
         new_local = np.arange(total, total + new_nodes.size, dtype=np.int64)
-        all_keys = np.concatenate([sorted_keys, new_keys])
-        all_local = np.concatenate([sorted_local, new_local])
-        order = np.argsort(all_keys, kind="stable")
-        sorted_keys, sorted_local = all_keys[order], all_local[order]
+        if hop < last_hop:  # the keys of the last hop are never looked up
+            # `uniq` (the new keys) is sorted and disjoint from `sorted_keys`,
+            # so it is merged in, instead of sorting everything again.
+            at = np.searchsorted(sorted_keys, uniq)
+            sorted_keys = np.insert(sorted_keys, at, uniq)
+            sorted_local = np.insert(sorted_local, at, total + rank)
 
         f_local, f_node, f_batch = new_local, new_nodes, new_batch
         total += new_nodes.size

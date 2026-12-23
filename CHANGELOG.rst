@@ -13,6 +13,32 @@ Changelog
 Unreleased
 ----------
 
+Temporal sampling
+~~~~~~~~~~~~~~~~~
+
+- The temporal (and ``disjoint=True``) neighbor sampler of ``NeighborLoader``
+  and ``LinkNeighborLoader`` no longer sorts its table of sampled nodes after
+  the last hop, where it is never used, and merges the new nodes of the
+  other hops into it instead of sorting the whole table again. Sampling was
+  1.1x faster with 2 hops and 1.2x with 3 (5M edges, batches of 512).
+  Batches are unchanged.
+- With an ``mlx_cluster`` that has ``temporal_neighbor_sample`` (0.1.6), the
+  same sampler runs in C++ instead: 2.3-3.1x faster than the NumPy one
+  (5M edges, batches of 512, 2 or 3 hops), and without holding the GIL, so
+  a training loop can run while the next batch is sampled. With all
+  neighbors or ``temporal_strategy="last"`` the batches are the same as
+  before; random (``"uniform"``) samples follow the same distribution but
+  are drawn differently. ``np.random.seed`` still makes them reproducible.
+  The NumPy sampler is used with older ``mlx_cluster`` versions.
+- ``NeighborLoader`` and ``LinkNeighborLoader`` take ``prefetch=N``: a
+  background thread builds the next ``N`` mini-batches while the training
+  loop runs, so sampling on the CPU overlaps with training on the GPU. Off
+  by default. On an M1 (temporal sampling, 5M edges, 3 hops, GraphSAGE),
+  overlapping sampling with training made an epoch 1.14x faster with the
+  C++ sampler and 1.31x with the NumPy one. The batches are the same as
+  without prefetching, and
+  every batch built ahead is held in memory. Homogeneous graphs only.
+
 Community detection
 ~~~~~~~~~~~~~~~~~~~
 
