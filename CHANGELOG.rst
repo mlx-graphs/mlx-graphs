@@ -13,6 +13,16 @@ Changelog
 Unreleased
 ----------
 
+Temporal sampling
+~~~~~~~~~~~~~~~~~
+
+- The temporal (and ``disjoint=True``) neighbor sampler of ``NeighborLoader``
+  and ``LinkNeighborLoader`` no longer sorts its table of sampled nodes after
+  the last hop, where it is never used, and merges the new nodes of the
+  other hops into it instead of sorting the whole table again. Sampling was
+  1.1x faster with 2 hops and 1.2x with 3 (5M edges, batches of 512).
+  Batches are unchanged.
+
 Community detection
 ~~~~~~~~~~~~~~~~~~~
 

@@ -226,7 +226,8 @@ def disjoint_neighbor_sample(
     f_node, f_batch = seeds, batches[0]
     total = num_seeds
 
-    for k in num_neighbors:
+    last_hop = len(num_neighbors) - 1
+    for hop, k in enumerate(num_neighbors):
         starts = colptr[f_node]
         ends = colptr[f_node + 1]
         if temporal:
@@ -265,12 +266,13 @@ def disjoint_neighbor_sample(
         num_sampled_nodes.append(int(new_nodes.size))
         num_sampled_edges.append(int(pos.size))
 
-        new_keys = key[new_at]
         new_local = np.arange(total, total + new_nodes.size, dtype=np.int64)
-        all_keys = np.concatenate([sorted_keys, new_keys])
-        all_local = np.concatenate([sorted_local, new_local])
-        order = np.argsort(all_keys, kind="stable")
-        sorted_keys, sorted_local = all_keys[order], all_local[order]
+        if hop < last_hop:  # the keys of the last hop are never looked up
+            # `uniq` (the new keys) is sorted and disjoint from `sorted_keys`,
+            # so it is merged in, instead of sorting everything again.
+            at = np.searchsorted(sorted_keys, uniq)
+            sorted_keys = np.insert(sorted_keys, at, uniq)
+            sorted_local = np.insert(sorted_local, at, total + rank)
 
         f_local, f_node, f_batch = new_local, new_nodes, new_batch
         total += new_nodes.size

@@ -11,6 +11,7 @@ from mlx_graphs.data import GraphData, HeteroGraphData
 from mlx_graphs.loaders import LinkNeighborLoader, NeighborLoader
 from mlx_graphs.loaders._disjoint_sampler import (
     _floyd_offsets,
+    build_csc,
     disjoint_neighbor_sample,
     segment_upper_bound,
 )
@@ -358,3 +359,73 @@ def test_disjoint_sampler_direct_call():
     assert out.batch.tolist() == [0, 1, 0, 0, 1, 1]
     assert out.num_sampled_nodes == [2, 4, 0]
     assert out.num_sampled_edges == [4, 2]
+
+
+def _reference_disjoint_sample(colptr, row, seeds, num_neighbors, seed_time,
+                               csc_time, strategy):  # fmt: skip
+    """A plain-Python disjoint sampler, for the deterministic cases (keep all
+    neighbors, or ``"last"``): every seed expands its frontier hop by hop,
+    and a node gets a new local id the first time its seed reaches it."""
+    nodes, batch = list(seeds), list(range(len(seeds)))
+    local = {(b, int(n)): b for b, n in enumerate(seeds)}
+    frontier = [(b, int(n), b) for b, n in enumerate(seeds)]  # (local, node, seed)
+    rows, cols, edges = [], [], []
+    num_nodes, num_edges = [len(seeds)], []
+    for k in num_neighbors:
+        new_frontier, sampled = [], 0
+        for loc, node, b in frontier:
+            start, end = int(colptr[node]), int(colptr[node + 1])
+            if seed_time is not None:
+                while end > start and csc_time[end - 1] > seed_time[b]:
+                    end -= 1
+            if strategy == "last" and k >= 0:
+                start = max(start, end - k)
+            for pos in range(start, end):
+                key = (b, int(row[pos]))
+                if key not in local:
+                    local[key] = len(nodes)
+                    nodes.append(key[1])
+                    batch.append(b)
+                    new_frontier.append((local[key], key[1], b))
+                rows.append(local[key])
+                cols.append(loc)
+                edges.append(pos)
+                sampled += 1
+        num_nodes.append(len(new_frontier))
+        num_edges.append(sampled)
+        frontier = new_frontier
+    return nodes, batch, rows, cols, edges, num_nodes, num_edges
+
+
+@pytest.mark.parametrize("temporal", [False, True])
+@pytest.mark.parametrize("strategy", ["all", "last"])
+def test_disjoint_sampler_matches_reference(temporal, strategy):
+    """Exact output (nodes, local ids, edges, counts) on random multigraphs
+    with self-loops, repeated seeds and nodes reached again in later hops."""
+    rng = np.random.default_rng(1)
+    for case in range(40):
+        num_nodes = int(rng.integers(1, 60))
+        num_edges = int(rng.integers(0, 400))
+        src = rng.integers(0, num_nodes, num_edges)
+        dst = rng.integers(0, num_nodes, num_edges)
+        edge_time = rng.integers(0, 20, num_edges) if temporal else None
+        colptr, row, _, csc_time = build_csc(src, dst, num_nodes, edge_time=edge_time)
+        seeds = rng.integers(0, num_nodes, int(rng.integers(1, 12)))
+        seed_time = rng.integers(0, 25, seeds.size) if temporal else None
+        hops = int(rng.integers(1, 5))
+        if strategy == "all":
+            fanout, temporal_strategy = [-1] * hops, "uniform"
+        else:
+            fanout = [int(k) for k in rng.integers(0, 4, hops)]
+            temporal_strategy = "last"
+
+        out = disjoint_neighbor_sample(
+            colptr, row, seeds, fanout, seed_time, csc_time,
+            temporal_strategy=temporal_strategy,
+        )  # fmt: skip
+        ref = _reference_disjoint_sample(colptr, row, seeds, fanout, seed_time,
+                                         csc_time, strategy)  # fmt: skip
+        got = (out.node.tolist(), out.batch.tolist(), out.row.tolist(),
+               out.col.tolist(), out.edge.tolist(), out.num_sampled_nodes,
+               out.num_sampled_edges)  # fmt: skip
+        assert got == ref, f"case {case}: fanout {fanout}"
