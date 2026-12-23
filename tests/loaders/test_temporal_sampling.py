@@ -8,13 +8,19 @@ import pytest
 from scipy.stats import chisquare
 
 from mlx_graphs.data import GraphData, HeteroGraphData
-from mlx_graphs.loaders import LinkNeighborLoader, NeighborLoader
+from mlx_graphs.loaders import LinkNeighborLoader, NeighborLoader, _disjoint_sampler
 from mlx_graphs.loaders._disjoint_sampler import (
     _floyd_offsets,
     build_csc,
     disjoint_neighbor_sample,
     segment_upper_bound,
 )
+
+HAS_CPP_SAMPLER = _disjoint_sampler._cpp_temporal_sample is not None
+needs_cpp = pytest.mark.skipif(
+    not HAS_CPP_SAMPLER, reason="needs mlx_cluster.temporal_neighbor_sample"
+)
+BACKENDS = ["numpy", pytest.param("mlx_cluster", marks=needs_cpp)]
 
 
 def _temporal_graph(num_nodes=120, num_edges=1500, level="node", seed=0):
@@ -397,9 +403,10 @@ def _reference_disjoint_sample(colptr, row, seeds, num_neighbors, seed_time,
     return nodes, batch, rows, cols, edges, num_nodes, num_edges
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("temporal", [False, True])
 @pytest.mark.parametrize("strategy", ["all", "last"])
-def test_disjoint_sampler_matches_reference(temporal, strategy):
+def test_disjoint_sampler_matches_reference(temporal, strategy, backend):
     """Exact output (nodes, local ids, edges, counts) on random multigraphs
     with self-loops, repeated seeds and nodes reached again in later hops."""
     rng = np.random.default_rng(1)
@@ -421,7 +428,7 @@ def test_disjoint_sampler_matches_reference(temporal, strategy):
 
         out = disjoint_neighbor_sample(
             colptr, row, seeds, fanout, seed_time, csc_time,
-            temporal_strategy=temporal_strategy,
+            temporal_strategy=temporal_strategy, backend=backend,
         )  # fmt: skip
         ref = _reference_disjoint_sample(colptr, row, seeds, fanout, seed_time,
                                          csc_time, strategy)  # fmt: skip
@@ -429,3 +436,71 @@ def test_disjoint_sampler_matches_reference(temporal, strategy):
                out.col.tolist(), out.edge.tolist(), out.num_sampled_nodes,
                out.num_sampled_edges)  # fmt: skip
         assert got == ref, f"case {case}: fanout {fanout}"
+
+
+def test_backend_argument():
+    colptr, row = np.array([0, 2, 3, 3]), np.array([1, 2, 0])
+    with pytest.raises(ValueError, match="backend"):
+        disjoint_neighbor_sample(colptr, row, np.array([0]), [1], backend="gpu")
+    if not HAS_CPP_SAMPLER:
+        with pytest.raises(ImportError, match="temporal_neighbor_sample"):
+            disjoint_neighbor_sample(colptr, row, np.array([0]), [1],
+                                     backend="mlx_cluster")  # fmt: skip
+
+
+@needs_cpp
+@pytest.mark.parametrize("replace", [False, True])
+def test_cpp_sampler_reproducible_with_numpy_seed(replace):
+    """The C++ sampler draws its seed from NumPy's RNG, so np.random.seed
+    makes it reproducible, as it does the NumPy sampler."""
+    data, src, dst, time = _temporal_graph(level="edge")
+    colptr, row, _, csc_time = build_csc(src, dst, 120, edge_time=time)
+    seeds = np.arange(0, 120, 4)
+    seed_time = np.full(seeds.size, 30)
+
+    def run():
+        out = disjoint_neighbor_sample(colptr, row, seeds, [3, 3], seed_time,
+                                       csc_time, replace=replace)  # fmt: skip
+        return out.node.tolist(), out.edge.tolist()
+
+    np.random.seed(7)
+    first = run()
+    np.random.seed(7)
+    assert run() == first
+    assert run() != first
+
+
+@needs_cpp
+@pytest.mark.parametrize("loader", ["node", "link"])
+def test_loaders_give_same_last_batches_with_both_backends(monkeypatch, loader):
+    """With temporal_strategy="last", the C++ and NumPy samplers give the
+    same batches through NeighborLoader and LinkNeighborLoader."""
+    data, src, dst, time = _temporal_graph(level="node")
+
+    def batches():
+        if loader == "node":
+            seeds = np.arange(0, 120, 2)
+            it = NeighborLoader(
+                data, [3, 2], input_nodes=mx.array(seeds), batch_size=16,
+                time_attr="time",
+                input_time=np.random.default_rng(1).integers(5, 40, seeds.size),
+                temporal_strategy="last",
+            )  # fmt: skip
+        else:
+            rng = np.random.default_rng(2)
+            it = LinkNeighborLoader(
+                data, [3, 2], edge_label_index=mx.array(rng.integers(0, 120, (2, 64))),
+                batch_size=16, time_attr="time",
+                edge_label_time=mx.array(rng.integers(10, 40, 64)),
+                temporal_strategy="last",
+            )  # fmt: skip
+        return [
+            (np.asarray(b.n_id).tolist(), np.asarray(b.edge_index).tolist(),
+             np.asarray(b.e_id).tolist(), np.asarray(b.batch).tolist())
+            for b in it
+        ]  # fmt: skip
+
+    with_cpp = batches()
+    monkeypatch.setattr(_disjoint_sampler, "_cpp_temporal_sample", None)
+    with_numpy = batches()
+    assert with_cpp == with_numpy
