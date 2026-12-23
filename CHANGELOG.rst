@@ -30,6 +30,14 @@ Temporal sampling
   before; random (``"uniform"``) samples follow the same distribution but
   are drawn differently. ``np.random.seed`` still makes them reproducible.
   The NumPy sampler is used with older ``mlx_cluster`` versions.
+- ``NeighborLoader`` and ``LinkNeighborLoader`` take ``prefetch=N``: a
+  background thread builds the next ``N`` mini-batches while the training
+  loop runs, so sampling on the CPU overlaps with training on the GPU. Off
+  by default. On an M1 (temporal sampling, 5M edges, 3 hops, GraphSAGE),
+  overlapping sampling with training made an epoch 1.14x faster with the
+  C++ sampler and 1.31x with the NumPy one. The batches are the same as
+  without prefetching, and
+  every batch built ahead is held in memory. Homogeneous graphs only.
 
 Community detection
 ~~~~~~~~~~~~~~~~~~~

@@ -7,6 +7,7 @@ from mlx_cluster import neighbor_sample
 from mlx_graphs.data import GraphData, HeteroGraphData
 
 from ._disjoint_sampler import build_csc, disjoint_neighbor_sample, graph_time
+from ._prefetch import Prefetcher, check_prefetch, evaluate_arrays
 from ._store_utils import gather_from_store, is_store_pair, store_time
 from ._utils import index_array, to_index
 from .hetero_neighbor_loader import EdgeType, _HeteroNeighborLoader
@@ -469,6 +470,15 @@ class NeighborLoader:
             neighbors valid in time, ``"last"`` keeps the most recent ones.
         disjoint: Whether every seed gets its own subgraph (always the case
             with ``time_attr``). Homogeneous graphs only.
+        prefetch: Number of mini-batches to build ahead on a background
+            thread while the training loop runs. ``0`` (the default) builds
+            every batch when it is requested. With prefetching, sampling on
+            the CPU overlaps with training on the GPU; ``2`` is a good value,
+            and every batch built ahead is held in memory. The batches are
+            the same as without prefetching, as long as nothing else draws
+            from NumPy's global random generator while the loader iterates.
+            Homogeneous graphs only. A new epoch, deleting the loader or
+            :meth:`close` stops the background thread.
 
     Example:
 
@@ -502,8 +512,15 @@ class NeighborLoader:
         input_time: Optional[mx.array] = None,
         temporal_strategy: str = "uniform",
         disjoint: bool = False,
+        prefetch: int = 0,
     ):
+        self._prefetch = check_prefetch(prefetch)
+        self._prefetcher: Optional[Prefetcher] = None
         if isinstance(data, HeteroGraphData):
+            if prefetch:
+                raise NotImplementedError(
+                    "`prefetch` is only supported for homogeneous graphs."
+                )
             if time_attr is not None or input_time is not None or disjoint:
                 raise NotImplementedError(
                     "Temporal and disjoint sampling are only supported for "
@@ -565,11 +582,38 @@ class NeighborLoader:
         return len(self._loader)
 
     def __iter__(self) -> "NeighborLoader":
+        self.close()
         iter(self._loader)
         return self
 
     def __next__(self) -> Union[GraphData, HeteroGraphData]:
+        if self._prefetch:
+            if self._prefetcher is None:
+                # Started at the first batch, not in __iter__: Python may call
+                # __iter__ twice for one loop (e.g. in a generator
+                # expression), and the background thread must not draw
+                # random numbers before the epoch's shuffle is final. It
+                # continues from where the loader is, as next() does without
+                # prefetching.
+                evaluate_arrays(self._loader)  # lazy inputs: see _prefetch.py
+                self._prefetcher = Prefetcher(self._loader.__next__, self._prefetch)
+            return next(self._prefetcher)
         return next(self._loader)
+
+    def close(self) -> None:
+        """Stops building mini-batches ahead (with ``prefetch``), e.g. after
+        leaving a loop early. A new epoch or deleting the loader does it
+        too."""
+        prefetcher = self.__dict__.get("_prefetcher")
+        if prefetcher is not None:
+            prefetcher.close()
+            self._prefetcher = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:  # pragma: no cover (interpreter shutdown)
+            pass
 
     def __getattr__(self, name: str) -> Any:
         # Expose the implementation's attributes (data, input_nodes,

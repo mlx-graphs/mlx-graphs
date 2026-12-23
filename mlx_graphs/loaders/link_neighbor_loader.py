@@ -8,6 +8,7 @@ from mlx_cluster import hetero_neighbor_sample, neighbor_sample
 from mlx_graphs.data import GraphData, HeteroGraphData
 
 from ._disjoint_sampler import build_csc, disjoint_neighbor_sample, graph_time
+from ._prefetch import Prefetcher, check_prefetch, evaluate_arrays
 from ._utils import (
     check_index_bounds,
     index_array,
@@ -504,6 +505,14 @@ class _HeteroLinkNeighborLoader(_HeteroNeighborLoader):
         )
 
 
+def _label_batches(impl: Any, indices: np.ndarray, batch_size: int):
+    """The mini-batches of one epoch, for prefetching: holds the sampler
+    (``impl``) but not the LinkNeighborLoader, so that dropping the loader
+    stops the background thread."""
+    for start in range(0, len(indices), batch_size):
+        yield impl.sample(indices[start : start + batch_size].astype(np.int64))
+
+
 class LinkNeighborLoader:
     """Mini-batch loader for link-level tasks (e.g. link prediction) on a
     single large graph, following PyG's ``LinkNeighborLoader``.
@@ -579,6 +588,11 @@ class LinkNeighborLoader:
             :class:`NeighborLoader`).
         disjoint: Whether every seed gets its own subgraph (always the case
             with ``time_attr``). Homogeneous graphs only.
+        prefetch: Number of mini-batches to build ahead on a background
+            thread while the training loop runs (see
+            :class:`NeighborLoader`). ``0`` (the default) builds every batch
+            when it is requested; ``2`` is a good value. Homogeneous graphs
+            only.
 
     Example:
 
@@ -618,7 +632,10 @@ class LinkNeighborLoader:
         time_attr: Optional[str] = None,
         temporal_strategy: str = "uniform",
         disjoint: bool = False,
+        prefetch: int = 0,
     ):
+        self._prefetch = check_prefetch(prefetch)
+        self._prefetcher: Optional[Prefetcher] = None
         if (edge_label_time is None) != (time_attr is None):
             raise ValueError(
                 "Received conflicting 'edge_label_time' and 'time_attr' "
@@ -657,6 +674,10 @@ class LinkNeighborLoader:
                 raise NotImplementedError(
                     "Temporal and disjoint sampling are only supported for "
                     "homogeneous graphs."
+                )
+            if prefetch:
+                raise NotImplementedError(
+                    "`prefetch` is only supported for homogeneous graphs."
                 )
             self._impl: Any = _HeteroLinkNeighborLoader(
                 data,
@@ -727,6 +748,7 @@ class LinkNeighborLoader:
         return (num + self.batch_size - 1) // self.batch_size
 
     def __iter__(self) -> "LinkNeighborLoader":
+        self.close()
         self._current_index = 0
         if self.sampler is not None:
             self._indices = np.asarray(list(self.sampler), dtype=np.int64)
@@ -736,7 +758,35 @@ class LinkNeighborLoader:
                 np.random.shuffle(self._indices)
         return self
 
+    def close(self) -> None:
+        """Stops building mini-batches ahead (with ``prefetch``), e.g. after
+        leaving a loop early. A new epoch or deleting the loader does it
+        too."""
+        prefetcher = self.__dict__.get("_prefetcher")
+        if prefetcher is not None:
+            prefetcher.close()
+            self._prefetcher = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:  # pragma: no cover (interpreter shutdown)
+            pass
+
     def __next__(self) -> Union[GraphData, HeteroGraphData]:
+        if self._prefetch:
+            if self._prefetcher is None:
+                # Started at the first batch, not in __iter__ (see
+                # NeighborLoader.__next__), from the current position.
+                evaluate_arrays(self._impl)  # lazy inputs: see _prefetch.py
+                batches = _label_batches(
+                    self._impl,
+                    self._indices[self._current_index :].copy(),
+                    self.batch_size,
+                )
+                self._current_index = len(self._indices)
+                self._prefetcher = Prefetcher(batches.__next__, self._prefetch)
+            return next(self._prefetcher)
         if self._current_index >= len(self._indices):
             raise StopIteration
         end = min(self._current_index + self.batch_size, len(self._indices))
