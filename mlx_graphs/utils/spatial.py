@@ -1,3 +1,4 @@
+import itertools
 from typing import Iterator, Literal, Optional
 
 import mlx.core as mx
@@ -5,8 +6,23 @@ import numpy as np
 
 from mlx_graphs.utils.transformations import _to_numpy
 
+# The cell list runs in C++ (on several threads) with a recent mlx-cluster, and
+# in NumPy otherwise. Both give the same result.
+try:
+    from mlx_cluster import radius_cell_list as _cpp_radius_cell_list
+except ImportError:
+    _cpp_radius_cell_list = None
+
 # Maximum number of entries of each block of the distance matrix.
 _BLOCK_SIZE = 1 << 24
+
+# The radius searches use a cell list on the host when the largest graph has at
+# least this many points and the cells cut the number of candidate pairs by
+# `_CELL_MIN_SAVING` or more; smaller graphs use the dense search on the device.
+_CELL_MIN_POINTS = 1024
+_CELL_MIN_SAVING = 4
+# Maximum number of candidate pairs processed at once by the cell list.
+_CELL_CHUNK = 1 << 22
 
 
 def _batch_vector(
@@ -178,13 +194,16 @@ def _sorted_pairs(rows: list, by_distance: bool) -> mx.array:
         return mx.zeros((2, 0), dtype=mx.int32)
     query = np.concatenate([r[0] for r in rows])
     neighbor = np.concatenate([r[1] for r in rows])
+    if query.size == 0:
+        return mx.zeros((2, 0), dtype=mx.int32)
     if by_distance:
         distance = np.concatenate([r[2] for r in rows])
         order = np.lexsort((neighbor, distance, query))
     else:
-        # one integer key sorts ~10x faster than a lexsort
+        # one integer key sorts ~10x faster than a lexsort; the pairs are
+        # unique, so the sort needs not be stable
         key = query.astype(np.int64) * (int(neighbor.max()) + 1) + neighbor
-        order = np.argsort(key, kind="stable")
+        order = np.argsort(key)
     return mx.array(np.stack([query[order], neighbor[order]]).astype(np.int32))
 
 
@@ -255,6 +274,233 @@ def _within_radius(rows: list, r: float) -> list:
     return [(q[d < r * r], n[d < r * r], d[d < r * r]) for q, n, d in rows]
 
 
+def _radius_cells(
+    x: mx.array,
+    y: mx.array,
+    r: float,
+    batch_x: Optional[mx.array],
+    batch_y: Optional[mx.array],
+    num_graphs: Optional[int],
+    max_num_neighbors: Optional[int],
+    exclude_self: bool,
+    force: bool = False,
+    backend: Literal["auto", "numpy", "cpp"] = "auto",
+):
+    """Radius search with a cell list, for points with at most 3 coordinates.
+
+    Space is cut into cubic cells of side ``r`` (per graph), so the neighbors
+    within ``r`` of a point are in its own cell or in the adjacent ones. Only
+    these candidates are compared, which makes the search about linear in the
+    number of points instead of quadratic.
+
+    Returns the same ``(y_index, x_index, distance)`` rows as the dense search
+    followed by :func:`_within_radius` (with NumPy), the sorted ``[2, num_pairs]``
+    pairs (with mlx-cluster's C++ version, ``backend="cpp"``, the default when
+    available), or ``None`` when the dense search should be used instead:
+    more than 3 coordinates, a dtype other than float32 (or an integer one),
+    non-finite coordinates, graphs smaller than
+    ``_CELL_MIN_POINTS``, or cells that barely cut the work (e.g. ``r`` as large
+    as the graphs). ``force`` skips the last two checks (for tests).
+    """
+    if not 0 < r < float("inf"):
+        return None
+    if x.ndim == 1:
+        x = x.reshape(-1, 1)
+    if y.ndim == 1:
+        y = y.reshape(-1, 1)
+    num_dims = x.shape[1]
+    if x.ndim != 2 or y.ndim != 2 or y.shape[1] != num_dims or not 0 < num_dims <= 3:
+        return None
+    for points in (x, y):
+        if points.dtype != mx.float32 and mx.issubdtype(points.dtype, mx.floating):
+            return None
+    if x.shape[0] == 0 or y.shape[0] == 0:
+        return None
+
+    bx = _batch_vector(batch_x, x.shape[0], "batch_x")
+    by = _batch_vector(batch_y, y.shape[0], "batch_y")
+    if num_graphs is None:
+        num_graphs = int(max(bx.max(initial=-1), by.max(initial=-1))) + 1
+    if num_graphs <= 0:
+        return None
+    x_ids = np.flatnonzero((bx >= 0) & (bx < num_graphs))
+    y_ids = np.flatnonzero((by >= 0) & (by < num_graphs))
+    if x_ids.size == 0 or y_ids.size == 0:
+        return None
+    gx, gy = bx[x_ids], by[y_ids]
+    count_x = np.bincount(gx, minlength=num_graphs)
+    if not force and count_x.max() < _CELL_MIN_POINTS:
+        return None
+
+    xs = _to_numpy(x).astype(np.float32, copy=False)
+    ys = _to_numpy(y).astype(np.float32, copy=False)
+    if not (np.isfinite(xs).all() and np.isfinite(ys).all()):
+        return None
+
+    if backend == "cpp" or (backend == "auto" and _cpp_radius_cell_list is not None):
+        if _cpp_radius_cell_list is None:
+            raise ImportError("backend='cpp' needs a recent mlx-cluster")
+        max_candidates = None
+        if not force:
+            count_y = np.bincount(gy, minlength=num_graphs)
+            max_candidates = int(count_x @ count_y) // _CELL_MIN_SAVING
+        pairs = _cpp_radius_cell_list(
+            xs,
+            ys,
+            r,
+            bx,
+            by,
+            max_num_neighbors=max_num_neighbors,
+            exclude_self=exclude_self,
+            num_graphs=num_graphs,
+            max_candidates=max_candidates,
+        )
+        return None if pairs is None else mx.array(pairs.astype(np.int32))
+
+    # Cells of side slightly above r, so that rounding can't put two points
+    # closer than r in non-adjacent cells. Each graph has its own origin and
+    # the cells are shifted by one, so that the neighbors of a cell never wrap.
+    side = float(r) * (1 + 1e-5)
+    if num_graphs == 1:
+        origin = np.minimum(xs[x_ids].min(axis=0), ys[y_ids].min(axis=0))[None]
+    else:
+        origin = np.full((num_graphs, num_dims), np.inf)
+        np.minimum.at(origin, gx, xs[x_ids])
+        np.minimum.at(origin, gy, ys[y_ids])
+    cell_x = np.floor((xs[x_ids] - origin[gx]) / side).astype(np.int64) + 1
+    cell_y = np.floor((ys[y_ids] - origin[gy]) / side).astype(np.int64) + 1
+    shape = [
+        int(max(cell_x[:, d].max(), cell_y[:, d].max())) + 2 for d in range(num_dims)
+    ]
+    strides = [int(np.prod(shape[d + 1 :], dtype=object)) for d in range(num_dims)]
+    cells_per_graph = int(np.prod(shape, dtype=object))
+    if num_graphs * cells_per_graph >= 1 << 62:
+        return None
+    stride_arr = np.array(strides, dtype=np.int64)
+    key_x = gx * cells_per_graph + cell_x @ stride_arr
+    key_y = gy * cells_per_graph + cell_y @ stride_arr
+
+    # Points in cell order, with one contiguous array per coordinate, so that
+    # the candidates of nearby queries are read from nearby memory.
+    x_order = np.argsort(key_x, kind="stable")
+    key_sorted = key_x[x_order]
+    x_sorted = x_ids[x_order]
+    y_order = np.argsort(key_y, kind="stable")
+    y_sorted = y_ids[y_order]
+    x_cols = [np.ascontiguousarray(xs[x_sorted, d]) for d in range(num_dims)]
+    y_cols = [np.ascontiguousarray(ys[y_sorted, d]) for d in range(num_dims)]
+
+    offsets = np.array(
+        [
+            sum(o * s for o, s in zip(offset, strides))
+            for offset in itertools.product((-1, 0, 1), repeat=num_dims)
+        ],
+        dtype=np.int64,
+    )
+    neighbor_keys = key_y[y_order, None] + offsets[None, :]  # [M, 3**num_dims]
+    starts = np.searchsorted(key_sorted, neighbor_keys, side="left")
+    counts = np.searchsorted(key_sorted, neighbor_keys, side="right") - starts
+    per_query = counts.sum(axis=1)
+    total_candidates = int(per_query.sum())
+    if not force:
+        dense_work = int(count_x @ np.bincount(gy, minlength=num_graphs))
+        if total_candidates * _CELL_MIN_SAVING > dense_work:
+            return None
+
+    r2 = r * r
+    rows = []
+    bounds = np.searchsorted(
+        np.cumsum(per_query), np.arange(_CELL_CHUNK, total_candidates, _CELL_CHUNK)
+    )
+    for q0, q1 in zip(np.r_[0, bounds], np.r_[bounds, y_ids.size]):
+        c = counts[q0:q1].ravel()
+        total = int(c.sum())
+        if total == 0:
+            continue
+        # position in the sorted points of each candidate and of its query
+        first = np.cumsum(c) - c
+        pos = np.repeat(starts[q0:q1].ravel() - first, c) + np.arange(total)
+        qpos = np.repeat(np.arange(q0, q1), per_query[q0:q1])
+        # same operations, in the same order, as the dense search
+        dist = None
+        for x_col, y_col in zip(x_cols, y_cols):
+            delta = np.repeat(y_col[q0:q1], per_query[q0:q1]) - x_col[pos]
+            dist = delta * delta if dist is None else dist + delta * delta
+        keep = np.flatnonzero(dist < r2)
+        query, neighbor = y_sorted[qpos[keep]], x_sorted[pos[keep]]
+        dist = dist[keep]
+        if exclude_self:
+            other = query != neighbor
+            query, neighbor, dist = query[other], neighbor[other], dist[other]
+        rows.append((query, neighbor, dist))
+
+    if max_num_neighbors is not None and rows:
+        query = np.concatenate([row[0] for row in rows])
+        neighbor = np.concatenate([row[1] for row in rows])
+        dist = np.concatenate([row[2] for row in rows])
+        crowded = np.bincount(query, minlength=y.shape[0]) > max_num_neighbors
+        if crowded.any():
+            # sort only the queries with too many neighbors, and keep their
+            # closest ones (the smallest index first among equal distances)
+            sel = crowded[query]
+            q, n, d = query[sel], neighbor[sel], dist[sel]
+            q, n, d = _closest_per_query(q, n, d, max_num_neighbors)
+            rest = ~sel
+            rows = [(query[rest], neighbor[rest], dist[rest]), (q, n, d)]
+    return rows
+
+
+def _closest_per_query(
+    query: np.ndarray, neighbor: np.ndarray, dist: np.ndarray, k: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Keeps the ``k`` closest neighbors of each query, the smallest neighbor
+    index first among equal distances (as a sort by query, distance and
+    neighbor would)."""
+    # One sort of an int64 key (query, distance) instead of a lexsort: the bits
+    # of a non-negative float32 sort like the float.
+    key = (query.astype(np.int64) << 32) | dist.view(np.int32).astype(np.int64)
+    order = np.argsort(key)
+    query, neighbor, dist = query[order], neighbor[order], dist[order]
+    rank = np.arange(query.size) - np.searchsorted(query, query, side="left")
+    # The order of equal distances only matters across the k-th place: sort
+    # these queries again with the neighbor index as the tie-breaker.
+    cut = np.flatnonzero(rank == k)
+    tied = query[cut[dist[cut] == dist[cut - 1]]]
+    if tied.size:
+        redo = np.isin(query, tied)
+        q, n, d = query[redo], neighbor[redo], dist[redo]
+        order = np.lexsort((n, d, q))
+        query[redo], neighbor[redo], dist[redo] = q[order], n[order], d[order]
+    keep = rank < k
+    return query[keep], neighbor[keep], dist[keep]
+
+
+def _radius_pairs(
+    x: mx.array,
+    y: mx.array,
+    r: float,
+    batch_x: Optional[mx.array],
+    batch_y: Optional[mx.array],
+    num_graphs: Optional[int],
+    max_num_neighbors: Optional[int],
+    exclude_self: bool,
+) -> mx.array:
+    """Sorted ``[2, num_pairs]`` pairs within distance ``r``: with a cell list
+    for large graphs of points in up to 3 dimensions, with the dense search
+    otherwise."""
+    found = _radius_cells(
+        x, y, r, batch_x, batch_y, num_graphs, max_num_neighbors, exclude_self
+    )
+    if isinstance(found, mx.array):
+        return found
+    if found is None:
+        blocks = _neighbor_blocks(
+            x, y, batch_x, batch_y, num_graphs, max_num_neighbors, exclude_self
+        )
+        found = _within_radius(list(blocks), r)
+    return _sorted_pairs(found, by_distance=False)
+
+
 def radius(
     x: mx.array,
     y: mx.array,
@@ -302,10 +548,9 @@ def radius(
         array([[0, 0, 1, 1],
                [0, 1, 2, 3]], dtype=int32)
     """
-    rows = _neighbor_blocks(
-        x, y, batch_x, batch_y, num_graphs, max_num_neighbors, False
+    return _radius_pairs(
+        x, y, r, batch_x, batch_y, num_graphs, max_num_neighbors, False
     )
-    return _sorted_pairs(_within_radius(list(rows), r), by_distance=False)
 
 
 def radius_graph(
@@ -354,8 +599,7 @@ def radius_graph(
                [0, 0, 1, 1, 2, 2, 3, 3]], dtype=int32)
     """
     _check_flow(flow)
-    rows = _neighbor_blocks(
-        x, x, batch_indices, batch_indices, num_graphs, max_num_neighbors, not loop
+    edge_index = _radius_pairs(
+        x, x, r, batch_indices, batch_indices, num_graphs, max_num_neighbors, not loop
     )
-    edge_index = _sorted_pairs(_within_radius(list(rows), r), by_distance=False)
     return edge_index[::-1] if flow == "source_to_target" else edge_index
