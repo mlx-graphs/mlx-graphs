@@ -1,4 +1,4 @@
-"""radius_graph: dense search (main) vs cell list (this PR) vs scipy's cKDTree.
+"""radius_graph: dense search (main) vs NumPy and C++ cell lists vs scipy's cKDTree.
 
 Run from the mlx-graphs folder:  python benchmarks/bench_radius.py
 """
@@ -20,6 +20,7 @@ except ImportError:
     cKDTree = None
 
 HAS_CELLS = hasattr(sp, "_radius_cells")
+HAS_CPP = getattr(sp, "_cpp_radius_cell_list", None) is not None
 rng = np.random.default_rng(0)
 
 
@@ -45,6 +46,16 @@ def dense(x, r, batch=None):
         sp._CELL_MIN_POINTS = saved
 
 
+def numpy_cells(x, r, batch=None):
+    """Forces the NumPy cell list (no mlx-cluster C++ version)."""
+    saved = getattr(sp, "_cpp_radius_cell_list", None)
+    sp._cpp_radius_cell_list = None
+    try:
+        return radius_graph(x, r, batch)
+    finally:
+        sp._cpp_radius_cell_list = saved
+
+
 def kdtree_ms(pos, r, batch=None):
     if cKDTree is None:
         return float("nan")
@@ -59,7 +70,11 @@ def kdtree_ms(pos, r, batch=None):
 
 
 print("cell list in this checkout:", "yes" if HAS_CELLS else "no (main)")
-print(f"{'input':38s} {'dense':>9s} {'default':>9s} {'cKDTree':>9s}  speedup")
+print("C++ cell list (mlx-cluster):", "yes" if HAS_CPP else "no")
+print(
+    f"{'input':30s} {'dense':>9s} {'NumPy':>9s} {'default':>9s} {'cKDTree':>9s}"
+    "  speedup"
+)
 
 # QM9-like batch: 128 molecules of 9 to 29 atoms, cutoff 5 A
 sizes = rng.integers(9, 30, 128)
@@ -68,10 +83,12 @@ pos = np.concatenate([rng.normal(size=(s, 3)) * 1.5 for s in sizes])
 pos = (pos + batch_np[:, None] * 100.0).astype(np.float32)
 x, batch = mx.array(pos), mx.array(batch_np)
 t_dense = best_ms(lambda: dense(x, 5.0, batch))
+t_numpy = best_ms(lambda: numpy_cells(x, 5.0, batch))
 t_new = best_ms(lambda: radius_graph(x, 5.0, batch))
 print(
-    f"{'QM9-like batch (%d atoms)' % pos.shape[0]:38s} {t_dense:8.1f}  {t_new:8.1f}  "
-    f"{kdtree_ms(pos, 5.0, batch_np):8.1f}  {t_dense / t_new:6.1f}x"
+    f"{'QM9-like batch (%d atoms)' % pos.shape[0]:30s} {t_dense:8.1f}  "
+    f"{t_numpy:8.1f}  {t_new:8.1f}  {kdtree_ms(pos, 5.0, batch_np):8.1f}  "
+    f"{t_dense / t_new:6.1f}x"
 )
 
 # One system at liquid-like density, cutoff giving ~30 neighbors per atom
@@ -82,11 +99,12 @@ for n in (500, 1000, 2000, 8000, 32000):
     pos = rng.uniform(0, box, (n, 3)).astype(np.float32)
     x = mx.array(pos)
     t_new = best_ms(lambda: radius_graph(x, r))
+    t_numpy = best_ms(lambda: numpy_cells(x, r))
     t_dense = best_ms(lambda: dense(x, r), reps=1 if n > 8000 else 5)
     label = f"{n} atoms, ~30 neighbors"
     print(
-        f"{label:38s} {t_dense:8.1f}  {t_new:8.1f}  {kdtree_ms(pos, r):8.1f}  "
-        f"{t_dense / t_new:6.1f}x"
+        f"{label:30s} {t_dense:8.1f}  {t_numpy:8.1f}  {t_new:8.1f}  "
+        f"{kdtree_ms(pos, r):8.1f}  {t_dense / t_new:6.1f}x"
     )
 
 # Share of radius_graph in one SchNet training step on a big system

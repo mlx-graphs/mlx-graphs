@@ -22,6 +22,9 @@ Performance
   cost grows about linearly instead of quadratically. The output is the same.
   On 32,000 atoms with ~30 neighbors each, 7.1 s → ~0.2 s on an M1. Small
   graphs (molecule batches) keep the dense search on the GPU.
+  With mlx-cluster's ``radius_cell_list`` (a recent mlx-cluster), the cell
+  list runs in C++ on several threads, with the same output; without it,
+  in NumPy.
 - ``radius_graph`` and ``radius`` no longer fail when no pair is within ``r``.
 
 Community detection

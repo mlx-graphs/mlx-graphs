@@ -6,6 +6,13 @@ import numpy as np
 
 from mlx_graphs.utils.transformations import _to_numpy
 
+# The cell list runs in C++ (on several threads) with a recent mlx-cluster, and
+# in NumPy otherwise. Both give the same result.
+try:
+    from mlx_cluster import radius_cell_list as _cpp_radius_cell_list
+except ImportError:
+    _cpp_radius_cell_list = None
+
 # Maximum number of entries of each block of the distance matrix.
 _BLOCK_SIZE = 1 << 24
 
@@ -277,7 +284,8 @@ def _radius_cells(
     max_num_neighbors: Optional[int],
     exclude_self: bool,
     force: bool = False,
-) -> Optional[list]:
+    backend: Literal["auto", "numpy", "cpp"] = "auto",
+):
     """Radius search with a cell list, for points with at most 3 coordinates.
 
     Space is cut into cubic cells of side ``r`` (per graph), so the neighbors
@@ -286,9 +294,11 @@ def _radius_cells(
     number of points instead of quadratic.
 
     Returns the same ``(y_index, x_index, distance)`` rows as the dense search
-    followed by :func:`_within_radius`, or ``None`` when the dense search should
-    be used instead: more than 3 coordinates, a dtype other than float32 (or an
-    integer one), non-finite coordinates, graphs smaller than
+    followed by :func:`_within_radius` (with NumPy), the sorted ``[2, num_pairs]``
+    pairs (with mlx-cluster's C++ version, ``backend="cpp"``, the default when
+    available), or ``None`` when the dense search should be used instead:
+    more than 3 coordinates, a dtype other than float32 (or an integer one),
+    non-finite coordinates, graphs smaller than
     ``_CELL_MIN_POINTS``, or cells that barely cut the work (e.g. ``r`` as large
     as the graphs). ``force`` skips the last two checks (for tests).
     """
@@ -326,6 +336,26 @@ def _radius_cells(
     ys = _to_numpy(y).astype(np.float32, copy=False)
     if not (np.isfinite(xs).all() and np.isfinite(ys).all()):
         return None
+
+    if backend == "cpp" or (backend == "auto" and _cpp_radius_cell_list is not None):
+        if _cpp_radius_cell_list is None:
+            raise ImportError("backend='cpp' needs a recent mlx-cluster")
+        max_candidates = None
+        if not force:
+            count_y = np.bincount(gy, minlength=num_graphs)
+            max_candidates = int(count_x @ count_y) // _CELL_MIN_SAVING
+        pairs = _cpp_radius_cell_list(
+            xs,
+            ys,
+            r,
+            bx,
+            by,
+            max_num_neighbors=max_num_neighbors,
+            exclude_self=exclude_self,
+            num_graphs=num_graphs,
+            max_candidates=max_candidates,
+        )
+        return None if pairs is None else mx.array(pairs.astype(np.int32))
 
     # Cells of side slightly above r, so that rounding can't put two points
     # closer than r in non-adjacent cells. Each graph has its own origin and
@@ -445,7 +475,7 @@ def _closest_per_query(
     return query[keep], neighbor[keep], dist[keep]
 
 
-def _radius_rows(
+def _radius_pairs(
     x: mx.array,
     y: mx.array,
     r: float,
@@ -454,18 +484,21 @@ def _radius_rows(
     num_graphs: Optional[int],
     max_num_neighbors: Optional[int],
     exclude_self: bool,
-) -> list:
-    """Candidate rows within distance ``r``: with a cell list for large graphs
-    of points in up to 3 dimensions, with the dense search otherwise."""
-    rows = _radius_cells(
+) -> mx.array:
+    """Sorted ``[2, num_pairs]`` pairs within distance ``r``: with a cell list
+    for large graphs of points in up to 3 dimensions, with the dense search
+    otherwise."""
+    found = _radius_cells(
         x, y, r, batch_x, batch_y, num_graphs, max_num_neighbors, exclude_self
     )
-    if rows is not None:
-        return rows
-    blocks = _neighbor_blocks(
-        x, y, batch_x, batch_y, num_graphs, max_num_neighbors, exclude_self
-    )
-    return _within_radius(list(blocks), r)
+    if isinstance(found, mx.array):
+        return found
+    if found is None:
+        blocks = _neighbor_blocks(
+            x, y, batch_x, batch_y, num_graphs, max_num_neighbors, exclude_self
+        )
+        found = _within_radius(list(blocks), r)
+    return _sorted_pairs(found, by_distance=False)
 
 
 def radius(
@@ -515,8 +548,9 @@ def radius(
         array([[0, 0, 1, 1],
                [0, 1, 2, 3]], dtype=int32)
     """
-    rows = _radius_rows(x, y, r, batch_x, batch_y, num_graphs, max_num_neighbors, False)
-    return _sorted_pairs(rows, by_distance=False)
+    return _radius_pairs(
+        x, y, r, batch_x, batch_y, num_graphs, max_num_neighbors, False
+    )
 
 
 def radius_graph(
@@ -565,8 +599,7 @@ def radius_graph(
                [0, 0, 1, 1, 2, 2, 3, 3]], dtype=int32)
     """
     _check_flow(flow)
-    rows = _radius_rows(
+    edge_index = _radius_pairs(
         x, x, r, batch_indices, batch_indices, num_graphs, max_num_neighbors, not loop
     )
-    edge_index = _sorted_pairs(rows, by_distance=False)
     return edge_index[::-1] if flow == "source_to_target" else edge_index

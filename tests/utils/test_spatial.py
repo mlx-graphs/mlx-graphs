@@ -271,16 +271,31 @@ def _dense_rows(x, y, r, bx, by, num_graphs, k, exclude_self):
     return spatial._sorted_pairs(spatial._within_radius(list(blocks), r), False)
 
 
-def _cell_rows(x, y, r, bx, by, num_graphs, k, exclude_self):
-    rows = spatial._radius_cells(
-        x, y, r, bx, by, num_graphs, k, exclude_self, force=True
+BACKENDS = [
+    "numpy",
+    pytest.param(
+        "cpp",
+        marks=pytest.mark.skipif(
+            spatial._cpp_radius_cell_list is None,
+            reason="needs mlx-cluster with radius_cell_list",
+        ),
+    ),
+]
+
+
+def _cell_rows(x, y, r, bx, by, num_graphs, k, exclude_self, backend="numpy"):
+    found = spatial._radius_cells(
+        x, y, r, bx, by, num_graphs, k, exclude_self, force=True, backend=backend
     )
-    assert rows is not None
-    return spatial._sorted_pairs(rows, False)
+    assert found is not None
+    if isinstance(found, mx.array):
+        return found
+    return spatial._sorted_pairs(found, False)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("seed", range(40))
-def test_cell_list_matches_dense_search(seed):
+def test_cell_list_matches_dense_search(seed, backend):
     """Same pairs, in the same order, for 1 to 3 dimensions, batches (sorted or
     not), separate queries, self-loops, capped neighbors and far coordinates."""
     rng = np.random.default_rng(seed)
@@ -301,20 +316,21 @@ def test_cell_list_matches_dense_search(seed):
     given = None if seed % 3 else num_graphs
     args = (mx.array(xs), mx.array(ys), r, mx.array(bx), mx.array(by), given, k)
     expected = _dense_rows(*args, exclude_self)
-    out = _cell_rows(*args, exclude_self)
+    out = _cell_rows(*args, exclude_self, backend)
     np.testing.assert_array_equal(np.array(out), np.array(expected))
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("r", [1.0, 1.0001, 1.5, 2.0])
 @pytest.mark.parametrize("k", [None, 32, 6, 4])
-def test_cell_list_ties(r, k):
+def test_cell_list_ties(r, k, backend):
     """On a lattice, points at exactly ``r`` are left out and equal distances
     at the ``max_num_neighbors`` cut keep the smallest indices first."""
     grid = np.stack(np.meshgrid(*[np.arange(6)] * 3, indexing="ij"), -1)
     x = mx.array(grid.reshape(-1, 3).astype(np.float32))
     args = (x, x, r, None, None, None, k, True)
     np.testing.assert_array_equal(
-        np.array(_cell_rows(*args)), np.array(_dense_rows(*args))
+        np.array(_cell_rows(*args, backend)), np.array(_dense_rows(*args))
     )
 
 
@@ -339,12 +355,15 @@ def test_large_radius_graph_uses_cell_list(monkeypatch):
     assert used == [True, False]
 
 
-def test_cell_list_falls_back_to_dense_search():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_cell_list_falls_back_to_dense_search(backend):
     rng = np.random.default_rng(9)
     points = rng.uniform(0, 30, (2000, 3)).astype(np.float32)
 
     def cells(x, r=2.0):
-        return spatial._radius_cells(x, x, r, None, None, None, 32, True)
+        return spatial._radius_cells(
+            x, x, r, None, None, None, 32, True, backend=backend
+        )
 
     assert cells(mx.array(points)) is not None
     assert cells(mx.array(rng.uniform(0, 30, (2000, 4)).astype(np.float32))) is None
@@ -360,3 +379,17 @@ def test_radius_without_neighbors():
     x = mx.array([[0.0, 0.0], [5.0, 5.0]])
     assert radius_graph(x, 1.0).shape == (2, 0)
     assert radius(x, x[:1] + 2.0, 1.0).shape == (2, 0)
+
+
+@pytest.mark.skipif(
+    spatial._cpp_radius_cell_list is None,
+    reason="needs mlx-cluster with radius_cell_list",
+)
+def test_cpp_and_numpy_cell_lists_agree_on_a_large_batch():
+    rng = np.random.default_rng(10)
+    batch = rng.permutation(np.repeat(np.arange(3), [3000, 1500, 2500]))
+    x = mx.array(rng.uniform(0, 40, (batch.size, 3)).astype(np.float32))
+    args = (x, x, 2.5, mx.array(batch), mx.array(batch), None, 32, True)
+    np.testing.assert_array_equal(
+        np.array(_cell_rows(*args, "cpp")), np.array(_cell_rows(*args, "numpy"))
+    )
