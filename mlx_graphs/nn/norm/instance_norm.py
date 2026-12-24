@@ -4,6 +4,7 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from mlx_graphs.utils import degree, scatter
+from mlx_graphs.utils._infer import infer_size
 
 
 class InstanceNormalization(nn.Module):
@@ -73,11 +74,11 @@ class InstanceNormalization(nn.Module):
             )
 
         if batch_size is None:
-            batch_size = batch.max().item() + 1
+            batch_size = infer_size(batch, "InstanceNormalization", "batch_size")
 
         mean = var = unbiased_var = node_features
         if self.training or not self.track_running_stats:
-            norm = mx.clip(degree(batch), a_min=1, a_max=None)
+            norm = mx.clip(degree(batch, batch_size), a_min=1, a_max=None)
             norm = norm.reshape(-1, 1)
             unbiased_norm = mx.clip(norm - 1, a_min=1, a_max=None)
 
@@ -85,7 +86,7 @@ class InstanceNormalization(nn.Module):
                 scatter(
                     node_features,
                     batch,
-                    batch.max().item() + 1,
+                    batch_size,
                     aggr="add",
                     axis=0,
                 )
@@ -96,7 +97,7 @@ class InstanceNormalization(nn.Module):
             var = scatter(
                 node_features * node_features,
                 batch,
-                batch.max().item() + 1,
+                batch_size,
                 aggr="add",
                 axis=0,
             )

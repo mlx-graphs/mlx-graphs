@@ -5,6 +5,7 @@ import mlx.nn as nn
 
 from mlx_graphs.nn.conv._norm import cached_gcn_norm
 from mlx_graphs.nn.conv.simple_conv import SimpleConv
+from mlx_graphs.utils._infer import infer_size
 
 
 def _to_bool_mask(mask: mx.array, num_nodes: int) -> mx.array:
@@ -24,7 +25,12 @@ def _labels_to_one_hot(
     if mx.issubdtype(y.dtype, mx.integer) and y.size == y.shape[0]:
         y = y.reshape(-1)
         if num_classes is None:
-            num_classes = int(y.max().item()) + 1
+            num_classes = infer_size(
+                y,
+                "LabelPropagation",
+                "num_classes",
+                hint="Pass `y` one-hot encoded, of shape [num_nodes, num_classes].",
+            )
         return (y[:, None] == mx.arange(num_classes)[None, :]).astype(dtype)
     return y
 

@@ -3,6 +3,7 @@ from typing import Optional
 import mlx.core as mx
 import numpy as np
 
+from mlx_graphs.utils._infer import infer_size
 from mlx_graphs.utils.scatter import scatter_softmax
 
 
@@ -52,7 +53,7 @@ def softmax(
         return src  # no entries to normalize (scatters need a group)
 
     if num_nodes is None:
-        num_nodes = int(mx.max(index).item()) + 1
+        num_nodes = infer_size(index, "softmax", "num_nodes")
 
     if axis == 0:
         return scatter_softmax(src, index, num_nodes)

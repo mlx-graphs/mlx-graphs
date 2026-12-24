@@ -13,6 +13,20 @@ Changelog
 Unreleased
 ----------
 
+Usability
+~~~~~~~~~
+
+- **Clear errors under** ``mx.compile`` **and** ``mx.vmap``: functions and
+  layers that infer a size from indices (``degree``, ``softmax``, the global
+  pooling functions, the aggregations, ``Set2Set``,
+  ``AttentionalAggregation``, the graph normalizations, ``HypergraphConv``,
+  ``LabelPropagation``, ``avg_pool_x`` and ``max_pool_x``) now say which
+  argument to pass, instead of MLX's generic "Attempting to eval an array
+  during function transformations" error.
+- ``AttentiveFP.__call__`` takes ``num_graphs``, so it can be compiled.
+- ``InstanceNormalization`` compiles when given ``batch_size``: it no longer
+  reads the number of graphs back from the indices three times per call.
+
 Community detection
 ~~~~~~~~~~~~~~~~~~~
 

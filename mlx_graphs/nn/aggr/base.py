@@ -4,6 +4,7 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from mlx_graphs.utils import scatter
+from mlx_graphs.utils._infer import infer_size
 from mlx_graphs.utils.scatter import ScatterAggregations
 
 
@@ -65,7 +66,7 @@ class Aggregation(nn.Module):
             index = mx.zeros((x.shape[0],), dtype=mx.int32)
             dim_size = 1 if dim_size is None else dim_size
         elif dim_size is None:
-            dim_size = int(index.max().item()) + 1 if index.size > 0 else 0
+            dim_size = infer_size(index, type(self).__name__, "dim_size", empty=0)
         return self.aggregate(x, index, dim_size, **kwargs)
 
     def aggregate(

@@ -3,6 +3,7 @@ from typing import List, Literal, Optional, Sequence, Union, get_args
 
 import mlx.core as mx
 
+from mlx_graphs.utils._infer import infer_size
 from mlx_graphs.utils.array_ops import broadcast
 
 ScatterAggregations = Literal[
@@ -490,7 +491,8 @@ def degree(
             f"The `degree` function requires a 1D index array, found {index.ndim}."
         )
 
-    num_nodes = num_nodes if num_nodes is not None else index.max().item() + 1
+    if num_nodes is None:
+        num_nodes = infer_size(index, "degree", "num_nodes")
     if edge_weights is None:
         # int32 count: much faster than float atomics on hub nodes, and exact.
         #  Returned as float32, as before.
