@@ -4,6 +4,7 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from mlx_graphs.utils import scatter
+from mlx_graphs.utils._infer import infer_size
 
 
 class Set2Set(nn.Module):
@@ -80,7 +81,7 @@ class Set2Set(nn.Module):
             batch_indices = mx.zeros((node_features.shape[0],), dtype=mx.int32)
             num_graphs = 1
         elif num_graphs is None:
-            num_graphs = batch_indices.max().item() + 1
+            num_graphs = infer_size(batch_indices, "Set2Set", "num_graphs")
 
         dtype = node_features.dtype
         hidden = mx.zeros((num_graphs, self.node_features_dim), dtype=dtype)

@@ -508,9 +508,11 @@ print(mx.compile(lambda index: degree(index, 6))(dst))
 ```
 
 ```text
-[eval] Attempting to eval an array during function transformations like compile or vmap is not allowed.
+degree cannot infer `num_nodes` from the indices inside mx.compile or mx.vmap, because that needs their values. Pass `num_nodes` explicitly, which also saves a device-to-host synchronization in eager mode.
 array([1, 2, 2, 1, 2, 0], dtype=float32)
 ```
+
+The built-in layers raise the same kind of error, naming the argument to pass: `num_graphs` for the global pooling functions, `Set2Set`, `AttentionalAggregation`, `AttentiveFP` and the graph normalizations; `batch_size` for `InstanceNormalization`, `LayerNormalization` in graph mode and `avg_pool_x`/`max_pool_x`; `num_hyperedges` for `HypergraphConv`. `LabelPropagation` needs its labels one-hot encoded. In eager mode, passing these sizes also saves a device-to-host synchronization per call.
 
 The layers of this page follow these rules and compile:
 

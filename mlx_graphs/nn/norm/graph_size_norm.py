@@ -57,7 +57,7 @@ class GraphSizeNormalization(nn.Module):
             The normalized node features.
         """
         batch_indices, num_graphs = _batch_or_single(
-            node_features, batch_indices, num_graphs
+            node_features, batch_indices, num_graphs, "GraphSizeNormalization"
         )
         inv_sqrt_size = mx.rsqrt(degree(batch_indices, num_graphs))
         inv_sqrt_size = inv_sqrt_size.astype(node_features.dtype)

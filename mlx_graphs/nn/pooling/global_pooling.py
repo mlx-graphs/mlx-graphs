@@ -3,6 +3,7 @@ from typing import Optional
 import mlx.core as mx
 
 from mlx_graphs.utils import scatter
+from mlx_graphs.utils._infer import infer_size
 from mlx_graphs.utils.dense import _batch_layout
 
 
@@ -30,7 +31,9 @@ def global_add_pool(
     if batch_indices is None:
         return node_features.sum(axis=0, keepdims=True)
 
-    out_size = num_graphs if num_graphs is not None else batch_indices.max().item() + 1
+    out_size = num_graphs
+    if out_size is None:
+        out_size = infer_size(batch_indices, "global_add_pool", "num_graphs")
     return scatter(node_features, batch_indices, out_size=out_size, axis=0, aggr="add")
 
 
@@ -59,7 +62,9 @@ def global_max_pool(
     if batch_indices is None:
         return node_features.max(axis=0, keepdims=True)
 
-    out_size = num_graphs if num_graphs is not None else batch_indices.max().item() + 1
+    out_size = num_graphs
+    if out_size is None:
+        out_size = infer_size(batch_indices, "global_max_pool", "num_graphs")
     return scatter(node_features, batch_indices, out_size=out_size, axis=0, aggr="max")
 
 
@@ -88,7 +93,9 @@ def global_mean_pool(
     if batch_indices is None:
         return node_features.mean(axis=0, keepdims=True)
 
-    out_size = num_graphs if num_graphs is not None else batch_indices.max().item() + 1
+    out_size = num_graphs
+    if out_size is None:
+        out_size = infer_size(batch_indices, "global_mean_pool", "num_graphs")
     return scatter(node_features, batch_indices, out_size=out_size, axis=0, aggr="mean")
 
 

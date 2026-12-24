@@ -3,6 +3,7 @@ from typing import Optional
 import mlx.core as mx
 import mlx.nn as nn
 
+from mlx_graphs.utils._infer import infer_size
 from mlx_graphs.utils.scatter import scatter
 
 
@@ -56,7 +57,9 @@ class MeanSubtractionNormalization(nn.Module):
         if batch_indices is None:
             return node_features - node_features.mean(axis=0, keepdims=True)
         if num_graphs is None:
-            num_graphs = batch_indices.max().item() + 1
+            num_graphs = infer_size(
+                batch_indices, "MeanSubtractionNormalization", "num_graphs"
+            )
         mean = scatter(node_features, batch_indices, num_graphs, aggr="mean")
         return node_features - mean[batch_indices]
 

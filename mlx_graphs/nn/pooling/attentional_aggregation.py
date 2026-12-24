@@ -4,6 +4,7 @@ import mlx.core as mx
 from mlx.nn import Module
 
 from mlx_graphs.utils import scatter
+from mlx_graphs.utils._infer import infer_size
 
 
 class AttentionalAggregation(Module):
@@ -81,7 +82,9 @@ class AttentionalAggregation(Module):
             batch_indices = mx.zeros((node_features.shape[0],), dtype=mx.int32)
             num_graphs = 1
         elif num_graphs is None:
-            num_graphs = batch_indices.max().item() + 1
+            num_graphs = infer_size(
+                batch_indices, "AttentionalAggregation", "num_graphs"
+            )
 
         gate = self.gate_nn(node_features)
         if "nn" in self:

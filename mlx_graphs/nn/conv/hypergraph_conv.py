@@ -5,6 +5,7 @@ import mlx.core as mx
 from mlx_graphs.nn.linear import Linear
 from mlx_graphs.nn.message_passing import MessagePassing, fused_message_passing
 from mlx_graphs.utils import scatter
+from mlx_graphs.utils._infer import infer_size
 
 # Aggregations that commute with scaling each output row by a value >= 0
 _ROW_SCALABLE_AGGRS = ("add", "mean", "max", "min")
@@ -125,7 +126,9 @@ class HypergraphConv(MessagePassing):
         num_nodes = node_features.shape[0]
         node_idx, edge_idx = hyperedge_index[0], hyperedge_index[1]
         if num_hyperedges is None:
-            num_hyperedges = int(edge_idx.max().item()) + 1 if edge_idx.size else 0
+            num_hyperedges = infer_size(
+                edge_idx, "HypergraphConv", "num_hyperedges", empty=0
+            )
         dtype = node_features.dtype
         if edge_idx.size == 0:
             # no memberships: every node gets 0 (plus the bias), as in PyG

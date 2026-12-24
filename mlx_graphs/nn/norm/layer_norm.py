@@ -4,6 +4,7 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from mlx_graphs.utils import degree, scatter
+from mlx_graphs.utils._infer import infer_size
 
 
 class LayerNormalization(nn.Module):
@@ -84,7 +85,9 @@ class LayerNormalization(nn.Module):
             out = features / (mx.sqrt(features.var()) + self.eps)
         else:
             if batch_size is None:
-                batch_size = int(batch.max().item()) + 1 if batch.size > 0 else 1
+                batch_size = infer_size(
+                    batch, "LayerNormalization", "batch_size", empty=1
+                )
             count = mx.maximum(degree(batch, batch_size), 1) * features.shape[-1]
             count = count.astype(features.dtype).reshape(-1, 1)
             mean = scatter(features, batch, batch_size, "add").sum(
@@ -167,6 +170,5 @@ class HeteroLayerNormalization(nn.Module):
 
     def __repr__(self) -> str:
         return (
-            f"{self.__class__.__name__}({self.in_channels}, "
-            f"num_types={self.num_types})"
+            f"{self.__class__.__name__}({self.in_channels}, num_types={self.num_types})"
         )

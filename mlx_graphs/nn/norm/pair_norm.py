@@ -74,7 +74,7 @@ class PairNormalization(nn.Module):
             The normalized node features.
         """
         batch_indices, num_graphs = _batch_or_single(
-            node_features, batch_indices, num_graphs
+            node_features, batch_indices, num_graphs, "PairNormalization"
         )
         mean = scatter(node_features, batch_indices, num_graphs, aggr="mean")
         x = node_features - mean[batch_indices]

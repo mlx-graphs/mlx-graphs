@@ -3,6 +3,7 @@ from typing import Optional
 import mlx.core as mx
 import mlx.nn as nn
 
+from mlx_graphs.utils._infer import infer_size
 from mlx_graphs.utils.scatter import scatter
 
 
@@ -10,13 +11,14 @@ def _batch_or_single(
     node_features: mx.array,
     batch_indices: Optional[mx.array],
     num_graphs: Optional[int],
+    owner: str = "GraphNormalization",
 ) -> tuple[mx.array, int]:
     """Returns the batch indices of the nodes (all zeros without batch) and the
     number of graphs."""
     if batch_indices is None:
         return mx.zeros((node_features.shape[0],), dtype=mx.int32), 1
     if num_graphs is None:
-        num_graphs = batch_indices.max().item() + 1 if batch_indices.size > 0 else 1
+        num_graphs = infer_size(batch_indices, owner, "num_graphs", empty=1)
     return batch_indices, num_graphs
 
 

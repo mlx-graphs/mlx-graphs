@@ -6,6 +6,7 @@ import mlx.core as mx
 import numpy as np
 
 from mlx_graphs.data import GraphData
+from mlx_graphs.utils._infer import infer_size
 from mlx_graphs.utils.clustering import consecutive_cluster
 from mlx_graphs.utils.scatter import scatter
 from mlx_graphs.utils.transformations import _to_numpy, coalesce
@@ -21,7 +22,7 @@ def _pool_x(
 ) -> Tuple[mx.array, Optional[mx.array]]:
     if size is not None:
         if batch_size is None:
-            batch_size = int(batch.max().item()) + 1
+            batch_size = infer_size(batch, "avg_pool_x and max_pool_x", "batch_size")
         return scatter(x, cluster, batch_size * size, aggr), None
     cluster, perm = consecutive_cluster(cluster)
     x = scatter(x, cluster, perm.shape[0], aggr)

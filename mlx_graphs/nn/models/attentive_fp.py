@@ -8,6 +8,7 @@ from mlx_graphs.nn.linear import Linear, glorot
 from mlx_graphs.nn.message_passing import MessagePassing
 from mlx_graphs.nn.models.tgn import GRUCell
 from mlx_graphs.nn.pooling import global_add_pool
+from mlx_graphs.utils._infer import infer_size
 from mlx_graphs.utils.scatter import scatter
 
 __all__ = ["AttentiveFP", "GATEConv"]
@@ -161,6 +162,7 @@ class AttentiveFP(nn.Module):
         edge_index: mx.array,
         edge_features: mx.array,
         batch_indices: Optional[mx.array] = None,
+        num_graphs: Optional[int] = None,
     ) -> mx.array:
         """Predicts the target properties of each molecule.
 
@@ -172,12 +174,15 @@ class AttentiveFP(nn.Module):
             edge_features: Bond features, of shape ``[num_bonds, edge_dim]``.
             batch_indices: Molecule of each atom, of shape ``[num_atoms]``.
                 Default: ``None`` (a single molecule).
+            num_graphs: Number of molecules. Inferred from ``batch_indices``
+                if not given, which fails inside ``mx.compile``. Default: ``None``
 
         Returns:
             The predictions, of shape ``[num_molecules, out_channels]``.
         """
         if batch_indices is None:
             batch_indices = mx.zeros(node_features.shape[0], dtype=mx.int32)
+            num_graphs = 1
 
         # Atom embedding
         x = nn.leaky_relu(self.lin1(node_features))
@@ -191,7 +196,8 @@ class AttentiveFP(nn.Module):
             x = nn.relu(gru(h, x))
 
         # Molecule embedding: attention from the atoms to their molecule
-        num_graphs = int(batch_indices.max().item()) + 1
+        if num_graphs is None:
+            num_graphs = infer_size(batch_indices, "AttentiveFP", "num_graphs")
         atoms = mx.arange(batch_indices.shape[0], dtype=batch_indices.dtype)
         mol_edge_index = mx.stack([atoms, batch_indices], axis=0)
 
